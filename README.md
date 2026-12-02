@@ -1,0 +1,187 @@
+# TenderPy
+
+TenderPy discovers Moroccan public tenders, fetches each tender's **DCE archive** (Dossier de Consultation des Entreprises), stores it in S3, indexes its contents for semantic search, and serves everything through a dashboard: a searchable tender list, tender details with the archive one click away, and market-wide **Insights**.
+
+This README is for contributors: it explains how the pieces fit together and how to run each of them locally.
+
+## Screenshots
+
+**Tenders**: every discovered tender, with its public buyer, deadline and DCE archive download.
+
+![Tender list](docs/screenshots/tender-list.png)
+
+**Tender detail**: key facts and the DCE archive for one tender.
+
+![Tender detail](docs/screenshots/tender-detail.png)
+
+**Insights**: coverage, closing soon, new this week, top public buyers / categories / locations and response windows, over a chosen period.
+
+![Insights](docs/screenshots/insights.png)
+
+## How it works
+
+```
+ source platform
+       │  crawl run (daily: tenders published in the last 3 days)
+       ▼
+ discovery ──► TenderRecord in Postgres ──► DCE archive downloaded ──► uploaded to S3
+                                                                         │
+                                            indexing (Docling + bge-m3) ◄┘
+                                                     │
+                                                     ▼
+                                           chunks + embeddings in pgvector
+                                                     │
+                     api (FastAPI) ◄─────────────────┘  retrieval (semantic search)
+                         │
+                         ▼
+                      ui (React + Vite)
+```
+
+1. **Crawl run**: discovers tenders published on the source platform in the last 3 days, records each one as a `TenderRecord`, and fetches every new tender's DCE archive into S3 (status `UPLOADED`). Tenders found again are updated, not duplicated. Crawl runs are triggered by the scheduled daily pipeline, which is in progress; there is no standalone command for it yet.
+2. **Indexing**: takes `UPLOADED` tenders, extracts and chunks their DCE archives with Docling, embeds the chunks with `BAAI/bge-m3` and stores them in Postgres with pgvector. A tender that fails the same stage three times is *abandoned*: it stays `FAILED` and is no longer retried automatically.
+3. **API**: a FastAPI app serving tenders, tender details, DCE archive downloads, Insights figures and a health check.
+4. **UI**: a React single-page app. In development, Vite proxies `/api/*` to the API, so no CORS setup is needed.
+
+### Repository layout
+
+| Path | What lives there |
+| --- | --- |
+| `core/` | Shared domain models (`Tender`), HTTP session, date helpers, exceptions |
+| `discovery/` | Crawling the source platform: client, paginator, HTML parser, orchestrator |
+| `downloader.py` | `TenderDownloader`: fetches a tender's DCE archive |
+| `persistence/` | Settings, database, `TenderRepository`, S3 storage, Insights and tender lookup queries |
+| `alembic/` | Database migrations |
+| `indexing/` | Extract → chunk → embed → store pipeline (`python -m indexing`) |
+| `retrieval/` | Semantic search over indexed chunks (`python -m retrieval`) |
+| `api/` | FastAPI app (`python -m api`) |
+| `ui/` | React + TypeScript dashboard |
+| `tests/` | Unit tests (pytest, no network or database needed) |
+| `integration_tests/` | Scripts that run against the live source platform and a real database |
+| `CONTEXT.md` | The project's vocabulary: read this first |
+| `docs/adr/` | Architecture decision records |
+
+## Prerequisites
+
+- **Python 3.11+** and [**uv**](https://docs.astral.sh/uv/)
+- **Node.js 20.19+** (or 22.12+) and npm, for the UI
+- **Access to the shared services.** Ask the maintainer for:
+  - a read-only `DB_URL` for the Postgres database (hosted on Aiven, with pgvector), and
+  - AWS credentials scoped to the DCE archive bucket, configured as an AWS profile.
+
+  If you will work on migrations, indexing or integration tests, which write to the database, use a [local database](#optional-local-database) instead.
+
+## Running locally
+
+### 1. Install dependencies
+
+```bash
+uv sync                    # Python deps + dev tools (pytest, ruff, deepeval)
+cd ui && npm install && cd ..
+```
+
+Without uv: `python -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt` (includes pytest and ruff, not deepeval).
+
+### 2. Configure the environment
+
+```bash
+cp .env.example .env
+```
+
+Then fill in `.env`:
+
+| Variable | Needed for | Notes |
+| --- | --- | --- |
+| `DB_URL` | everything | Postgres connection string from the maintainer, or your local one |
+| `S3_BUCKET_NAME`, `S3_REGION` | DCE archive download, indexing | The bucket your AWS credentials can access |
+| `EMBEDDING_MODEL`, `EMBEDDING_DIM` | indexing, retrieval | Keep `BAAI/bge-m3` / `1024`: they must match the stored vectors |
+| `DB_POOL_*`, `DB_CONNECT_TIMEOUT` | optional | Connection pool tuning |
+| `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `AWS_BEDROCK_*` | retrieval eval only | Not needed to run the app |
+
+AWS credentials are read from the standard AWS chain. Set `AWS_PROFILE` to the profile you were given:
+
+```bash
+export AWS_PROFILE=tenderpy
+```
+
+### 3. Start the API
+
+```bash
+uv run python -m api            # http://127.0.0.1:8000, options: --host, --port
+curl http://127.0.0.1:8000/health
+```
+
+The API starts even if the database is unreachable; `GET /health` tells you which.
+
+### 4. Start the UI
+
+```bash
+cd ui
+npm run dev                     # http://localhost:5173
+```
+
+The dev server proxies `/api` to `http://127.0.0.1:8000`. Point it elsewhere with `TENDERPY_API_URL=http://host:port npm run dev`.
+
+### 5. Indexing and search (optional)
+
+Indexing downloads the bge-m3 model on first run (a few GB) and writes to the database:
+
+```bash
+uv run python -m indexing --limit 5
+```
+
+Search the indexed chunks:
+
+```bash
+uv run python -m retrieval "date limite de remise des offres" --top-k 5
+uv run python -m retrieval "caution provisoire" --tender <tender_id> --org <organization_acronym>
+```
+
+### Optional: local database
+
+For work that writes to the database, run Postgres with pgvector in Docker:
+
+```bash
+docker run -d --name tenderpy-db -p 5432:5432 \
+  -e POSTGRES_USER=tenderpy -e POSTGRES_PASSWORD=tenderpy -e POSTGRES_DB=tenderpy \
+  pgvector/pgvector:pg16
+```
+
+Set `DB_URL=postgresql://tenderpy:tenderpy@localhost:5432/tenderpy` in `.env`, then create the schema (the migrations also enable the `vector` extension):
+
+```bash
+uv run alembic upgrade head
+```
+
+A fresh local database is empty, so the UI shows empty pages until tenders are added.
+
+## Tests
+
+```bash
+uv run pytest                   # unit tests
+uv run ruff check .             # lint
+cd ui && npm run typecheck      # UI types
+```
+
+### Integration tests
+
+```bash
+uv run python -m integration_tests
+```
+
+These are **not** part of the normal test run: they talk to the live procurement platform and need a reachable, **writable** database (use the local one). Detailed logs go to `integration_test.log`.
+
+## Evaluation
+
+A retrieval evaluation with [DeepEval](https://github.com/confident-ai/deepeval) is in progress: a golden dataset generated from stored chunks, scored by LLM judges. It needs the eval keys in `.env.example` and is not required to run or develop the app.
+
+## Contributing
+
+- **Vocabulary:** [`CONTEXT.md`](CONTEXT.md) defines the domain terms (tender, DCE archive, crawl run, public buyer, response window, …). Use them in code, issues and PRs.
+- **Decisions:** significant architecture choices are recorded in [`docs/adr/`](docs/adr/).
+- **Issues and specs:** tracked as Markdown under `.scratch/<feature-slug>/` (a `spec.md` plus an `issues/` folder).
+- **Branches:** `feat/<feature-slug>`, `docs/<topic>`, `chore/<topic>`; open a PR into `master`.
+- **Before opening a PR**, make sure these pass:
+
+  ```bash
+  uv run ruff check . && uv run pytest && (cd ui && npm run typecheck)
+  ```
