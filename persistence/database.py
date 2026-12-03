@@ -51,6 +51,9 @@ class Database:
                 max_overflow=self._settings.max_overflow,
                 pool_timeout=self._settings.pool_timeout,
                 pool_recycle=self._settings.pool_recycle,
+                # A long pipeline run leaves pooled connections idle while it
+                # downloads or embeds; the server may drop them meanwhile.
+                pool_pre_ping=True,
                 connect_args={"connect_timeout": self._settings.connect_timeout},
                 echo=False,
             )

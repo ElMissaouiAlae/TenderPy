@@ -75,9 +75,9 @@ class InMemoryTenderRepository:
     def _key(tender: Tender) -> tuple:
         return tender.tender_id, tender.organization_acronym
 
-    def find_for_indexing(self, limit: int) -> list[Tender]:
+    def find_for_indexing(self, limit: int | None = None) -> list[Tender]:
         matching = [t for t in self._tenders if self._indexable(self._key(t))]
-        return matching[:limit]
+        return matching if limit is None else matching[:limit]
 
     def _indexable(self, key: tuple) -> bool:
         status = self.statuses[key]
@@ -311,6 +311,27 @@ def test_temp_folder_exists_only_while_its_tender_is_processed(work_root, chunke
     assert [len(listing) for listing in s3_client.work_root_listings] == [1, 1]
     assert s3_client.work_root_listings[0] != s3_client.work_root_listings[1]
     assert list(work_root.iterdir()) == []
+
+
+def test_without_a_limit_every_ready_tender_is_indexed_and_counted(work_root, chunker):
+    tenders = [
+        (Tender(tender_id=key, organization_acronym="ORG"), TenderStatus.UPLOADED)
+        for key in "ABC"
+    ]
+    archive = single_pdf_archive()
+    pipeline, repository, _, _ = build_pipeline(
+        tenders,
+        {"A_ORG.zip": archive, "C_ORG.zip": archive},
+        work_root,
+        chunker,
+    )
+
+    summary = pipeline.run()
+
+    assert repository.statuses[("A", "ORG")] == TenderStatus.INDEXED
+    assert repository.statuses[("B", "ORG")] == TenderStatus.FAILED
+    assert repository.statuses[("C", "ORG")] == TenderStatus.INDEXED
+    assert (summary.indexed, summary.failed) == (2, 1)
 
 
 @pytest.mark.slow

@@ -201,15 +201,37 @@ class TenderRepository:
         except Exception as exc:
             raise RepositoryError(f"Failed to update tender status: {exc}") from exc
 
-    def find_for_indexing(self, limit: int) -> list[Tender]:
-        """Return up to `limit` tenders ready to index, oldest record first.
+    def find_for_download(self) -> list[Tender]:
+        """Return every tender that still needs its DCE archive, oldest record first.
+
+        That is every DISCOVERED tender, whichever run discovered it.
+
+        Returns:
+            Matching domain Tender objects, ordered by record id.
+
+        Raises:
+            RepositoryError: if the query fails.
+        """
+        try:
+            with self._database.session() as session:
+                stmt = (
+                    select(TenderRecord)
+                    .where(TenderRecord.status == TenderStatus.DISCOVERED.value)
+                    .order_by(TenderRecord.id)
+                )
+                return [to_domain(record) for record in session.scalars(stmt)]
+        except Exception as exc:
+            raise RepositoryError(f"Failed to find tenders to download: {exc}") from exc
+
+    def find_for_indexing(self, limit: int | None = None) -> list[Tender]:
+        """Return the tenders ready to index, oldest record first.
 
         A tender is ready when it is UPLOADED, or FAILED with a last_status
         of UPLOADED or later (its DCE archive is in S3, so indexing can be
         retried).
 
         Args:
-            limit: Maximum number of tenders to return.
+            limit: Maximum number of tenders to return; None returns them all.
 
         Returns:
             Matching domain Tender objects, ordered by record id.

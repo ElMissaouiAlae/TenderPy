@@ -1,0 +1,213 @@
+"""Tests for pipeline.run: a crawl run then indexing, with in-memory fakes."""
+
+from datetime import UTC, date, datetime
+
+from core.exceptions import HttpRequestError
+from core.models import Tender
+from discovery.parser import SearchCriteria
+from indexing.pipeline import IndexingSummary
+from persistence.exceptions import RepositoryError
+from persistence.models import TenderStatus
+from pipeline.run import run
+
+# 23:30 UTC on 2 December is already 3 December in Morocco (UTC+1).
+NOW = datetime(2026, 12, 2, 23, 30, tzinfo=UTC)
+
+
+def tender(tender_id: str) -> Tender:
+    return Tender(tender_id=tender_id, organization_acronym="ORG")
+
+
+def key(tender_id: str) -> tuple[str, str]:
+    return tender_id, "ORG"
+
+
+class InMemoryTenderRepository:
+    """Tender statuses in record order, like tender_records."""
+
+    def __init__(self, stored: dict[str, TenderStatus] | None = None) -> None:
+        self.statuses: dict[tuple, TenderStatus] = {}
+        self.last_statuses: dict[tuple, TenderStatus | None] = {}
+        for tender_id, status in (stored or {}).items():
+            self.statuses[key(tender_id)] = status
+            self.last_statuses[key(tender_id)] = None
+
+    def save_many(self, tenders: list[Tender]) -> None:
+        # An upsert: a tender found again keeps its status.
+        for found in tenders:
+            found_key = (found.tender_id, found.organization_acronym)
+            self.statuses.setdefault(found_key, TenderStatus.DISCOVERED)
+            self.last_statuses.setdefault(found_key, None)
+
+    def find_for_download(self) -> list[Tender]:
+        return [
+            Tender(tender_id=tender_id, organization_acronym=org)
+            for (tender_id, org), status in self.statuses.items()
+            if status == TenderStatus.DISCOVERED
+        ]
+
+    def update_status(self, tender_id, organization_acronym, status, last_status=None):
+        self.statuses[(tender_id, organization_acronym)] = status
+        self.last_statuses[(tender_id, organization_acronym)] = last_status
+
+
+class FakeDiscovery:
+    """Finds the given tenders and saves them, like DiscoveryOrchestrator.discover."""
+
+    def __init__(self, repository, found: list[Tender], error: Exception | None = None) -> None:
+        self._repository = repository
+        self._found = found
+        self._error = error
+        self.criteria: list[SearchCriteria] = []
+
+    def __call__(self, criteria: SearchCriteria) -> list[Tender]:
+        self.criteria.append(criteria)
+        if self._error is not None:
+            raise self._error
+        self._repository.save_many(self._found)
+        return self._found
+
+
+class FakeDownloaders:
+    """Downloader factory whose downloads fail for the given tender ids."""
+
+    def __init__(self, failing: set[str] = frozenset(), error: Exception | None = None) -> None:
+        self._failing = failing
+        self._error = error or HttpRequestError("GET request failed: 500 Server Error")
+        self.downloaded: list[str] = []
+
+    def __call__(self, tender: Tender):
+        return _FakeDownloader(lambda: self._download(tender.tender_id))
+
+    def _download(self, tender_id: str) -> None:
+        if tender_id in self._failing:
+            raise self._error
+        self.downloaded.append(tender_id)
+
+
+class _FakeDownloader:
+    def __init__(self, download) -> None:
+        self.download = download
+
+
+class FakeIndexing:
+    """Indexing pipeline that reports a fixed summary, or crashes."""
+
+    def __init__(
+        self, summary: IndexingSummary | None = None, error: Exception | None = None
+    ) -> None:
+        self._summary = summary or IndexingSummary()
+        self._error = error
+        self.limits: list[int | None] = []
+
+    def run(self, limit: int | None = None) -> IndexingSummary:
+        self.limits.append(limit)
+        if self._error is not None:
+            raise self._error
+        return self._summary
+
+
+def run_pipeline(
+    repository,
+    discovery,
+    downloaders=None,
+    indexing=None,
+    crawl_window_days=3,
+    index_limit=None,
+):
+    return run(
+        discover=discovery,
+        downloader_factory=downloaders or FakeDownloaders(),
+        indexing=indexing or FakeIndexing(),
+        repository=repository,
+        clock=lambda: NOW,
+        crawl_window_days=crawl_window_days,
+        index_limit=index_limit,
+    )
+
+
+def test_a_failed_download_marks_that_tender_failed_and_the_run_still_exits_0():
+    repository = InMemoryTenderRepository()
+    discovery = FakeDiscovery(repository, [tender("T1"), tender("T2"), tender("T3")])
+
+    summary = run_pipeline(repository, discovery, FakeDownloaders(failing={"T2"}))
+
+    assert repository.statuses[key("T1")] == TenderStatus.UPLOADED
+    assert repository.statuses[key("T2")] == TenderStatus.FAILED
+    assert repository.last_statuses[key("T2")] == TenderStatus.DISCOVERED
+    assert repository.statuses[key("T3")] == TenderStatus.UPLOADED
+    assert summary.exit_code == 0
+
+
+def test_a_crashed_crawl_run_still_runs_indexing_and_exits_non_zero():
+    repository = InMemoryTenderRepository()
+    discovery = FakeDiscovery(
+        repository, [], error=HttpRequestError("POST request failed: search unavailable")
+    )
+    indexing = FakeIndexing(IndexingSummary(indexed=2, failed=0))
+
+    summary = run_pipeline(repository, discovery, indexing=indexing)
+
+    assert indexing.limits == [None]
+    assert summary.indexed == 2
+    assert summary.exit_code != 0
+
+
+def test_the_summary_line_counts_both_stages_including_tenders_left_by_earlier_runs(caplog):
+    # T0 was discovered by an earlier run and never downloaded; T9 is done.
+    repository = InMemoryTenderRepository(
+        {"T0": TenderStatus.DISCOVERED, "T9": TenderStatus.INDEXED}
+    )
+    discovery = FakeDiscovery(repository, [tender("T1"), tender("T2"), tender("T9")])
+    downloaders = FakeDownloaders(failing={"T2"})
+    indexing = FakeIndexing(IndexingSummary(indexed=4, failed=1))
+
+    with caplog.at_level("INFO", logger="pipeline.run"):
+        summary = run_pipeline(repository, discovery, downloaders, indexing)
+
+    assert sorted(downloaders.downloaded) == ["T0", "T1"]
+    assert repository.statuses[key("T9")] == TenderStatus.INDEXED
+    assert caplog.records[-1].getMessage() == (
+        "Pipeline run summary: discovered=3 downloaded=2 download_failures=1 "
+        "indexed=4 indexing_failures=1"
+    )
+    assert summary.exit_code == 0
+
+
+def test_the_crawl_run_searches_the_window_in_moroccan_dates_and_indexing_gets_the_limit():
+    repository = InMemoryTenderRepository()
+    discovery = FakeDiscovery(repository, [])
+    indexing = FakeIndexing()
+
+    run_pipeline(repository, discovery, indexing=indexing, crawl_window_days=3, index_limit=2)
+
+    [criteria] = discovery.criteria
+    assert criteria.publication_date_from == date(2026, 12, 1)
+    assert criteria.publication_date_to == date(2026, 12, 3)
+    assert indexing.limits == [2]
+
+
+def test_a_database_error_during_downloads_crashes_the_crawl_run():
+    class BrokenRepository(InMemoryTenderRepository):
+        def update_status(self, *args, **kwargs):
+            raise RepositoryError("Failed to update tender status: connection lost")
+
+    repository = BrokenRepository()
+    discovery = FakeDiscovery(repository, [tender("T1")])
+
+    summary = run_pipeline(repository, discovery)
+
+    assert summary.crawl_run_crashed
+    assert summary.exit_code != 0
+
+
+def test_crashed_indexing_exits_non_zero():
+    repository = InMemoryTenderRepository()
+    discovery = FakeDiscovery(repository, [tender("T1")])
+    indexing = FakeIndexing(error=RepositoryError("Failed to find tenders to index"))
+
+    summary = run_pipeline(repository, discovery, indexing=indexing)
+
+    assert repository.statuses[key("T1")] == TenderStatus.UPLOADED
+    assert summary.indexing_crashed
+    assert summary.exit_code != 0

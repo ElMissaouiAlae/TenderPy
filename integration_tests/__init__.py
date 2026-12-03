@@ -1,15 +1,13 @@
 """Integration test scripts for testing the crawler against the real website."""
 
 from integration_tests.__main__ import main
-from integration_tests.config import BASE_URL, DOWNLOAD_DIR, REQUEST_DELAY, logger
+from integration_tests.config import DOWNLOAD_DIR, logger
 from integration_tests.date_range_search import test_date_range_search
 from integration_tests.helpers import log_http_error, log_tenders, tender_to_dict
 from integration_tests.status_transitions import test_status_transitions
 
 __all__ = [
-    "BASE_URL",
     "DOWNLOAD_DIR",
-    "REQUEST_DELAY",
     "log_http_error",
     "log_tenders",
     "logger",

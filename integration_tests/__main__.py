@@ -5,8 +5,10 @@ Run with: python -m integration_tests.main
 
 import sys
 
+from persistence import Settings
+
 from .closing_soon import test_closing_soon
-from .config import BASE_URL, logger
+from .config import logger
 from .coverage_and_new_this_week import test_coverage_and_new_this_week
 from .database_probe import test_database_probe
 from .date_range_search import test_date_range_search
@@ -22,10 +24,9 @@ from .vector_store_scoped_search import test_vector_store_scoped_search
 def main():
     """Run integration tests for the crawler."""
     logger.info("Starting integration tests for crawler")
-    logger.info(f"Base URL: {BASE_URL}")
-    logger.info("Make sure to update BASE_URL with the correct website URL")
 
     try:
+        logger.info(f"Base URL: {Settings.from_env().source_base_url}")
         test_date_range_search()   
         test_status_transitions()
         test_indexing_selection()

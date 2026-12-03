@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 class IndexingTenderRepository(Protocol):
     """The tender repository operations the pipeline needs."""
 
-    def find_for_indexing(self, limit: int) -> list[Tender]: ...
+    def find_for_indexing(self, limit: int | None = None) -> list[Tender]: ...
 
     def update_status(
         self,
@@ -33,6 +33,14 @@ class IndexingTenderRepository(Protocol):
         status: TenderStatus,
         last_status: TenderStatus | None = None,
     ) -> None: ...
+
+
+@dataclasses.dataclass(frozen=True)
+class IndexingSummary:
+    """What one indexing run did: tenders indexed and tenders that failed."""
+
+    indexed: int = 0
+    failed: int = 0
 
 
 class IndexingPipeline:
@@ -73,17 +81,29 @@ class IndexingPipeline:
         self._vector_store = vector_store
         self._work_root = work_root
 
-    def run(self, limit: int) -> None:
-        """Index the first `limit` tenders that are UPLOADED or failed after upload.
+    def run(self, limit: int | None = None) -> IndexingSummary:
+        """Index the tenders that are UPLOADED or failed after upload.
 
         A retried FAILED tender restarts from the download of its DCE archive.
+
+        Args:
+            limit: Maximum number of tenders to index, oldest record first;
+                None indexes every ready tender.
+
+        Returns:
+            How many tenders were indexed and how many failed.
         """
         tenders = self._repository.find_for_indexing(limit)
         logger.info("Indexing %d tender(s)", len(tenders))
-        for tender in tenders:
-            self._index_or_fail(tender)
+        indexed = sum(self._index_or_fail(tender) for tender in tenders)
+        return IndexingSummary(indexed=indexed, failed=len(tenders) - indexed)
 
-    def _index_or_fail(self, tender: Tender) -> None:
+    def _index_or_fail(self, tender: Tender) -> bool:
+        """Index one tender, marking it FAILED on a tender-level error.
+
+        Returns:
+            True if the tender reached INDEXED.
+        """
         # Tenders read back from the repository always carry their identity.
         assert tender.tender_id and tender.organization_acronym
         key = (tender.tender_id, tender.organization_acronym)
@@ -99,6 +119,8 @@ class IndexingPipeline:
         except Exception:
             logger.exception("Tender %s failed after %s", archive_name, last_status.value)
             self._mark_failed(key, archive_name, last_status)
+            return False
+        return True
 
     def _chunk_tender(
         self, key: tuple[str, str], archive_name: str

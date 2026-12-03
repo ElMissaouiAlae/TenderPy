@@ -88,3 +88,45 @@ def test_from_env_reads_embedding_overrides(monkeypatch):
 
     assert settings.embedding_model == "intfloat/multilingual-e5-base"
     assert settings.embedding_dim == 768
+
+
+PIPELINE_ENV_VARS = (
+    "SOURCE_BASE_URL",
+    "REQUEST_DELAY_SECONDS",
+    "CRAWL_WINDOW_DAYS",
+    "INDEX_LIMIT",
+    "RUN_TIME_BUDGET_MINUTES",
+)
+
+
+def test_from_env_uses_pipeline_defaults(monkeypatch):
+    monkeypatch.setattr("persistence.config.load_dotenv", lambda: None)
+    monkeypatch.setenv("DB_URL", "postgresql://user:pass@localhost/db")
+    for name in PIPELINE_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+
+    settings = Settings.from_env()
+
+    assert settings.source_base_url == "https://www.marchespublics.gov.ma"
+    assert settings.request_delay_seconds == 1.5
+    assert settings.crawl_window_days == 3
+    assert settings.index_limit is None
+    assert settings.run_time_budget_minutes == 360
+
+
+def test_from_env_reads_pipeline_overrides(monkeypatch):
+    monkeypatch.setattr("persistence.config.load_dotenv", lambda: None)
+    monkeypatch.setenv("DB_URL", "postgresql://user:pass@localhost/db")
+    monkeypatch.setenv("SOURCE_BASE_URL", "https://example.test")
+    monkeypatch.setenv("REQUEST_DELAY_SECONDS", "0.25")
+    monkeypatch.setenv("CRAWL_WINDOW_DAYS", "1")
+    monkeypatch.setenv("INDEX_LIMIT", "2")
+    monkeypatch.setenv("RUN_TIME_BUDGET_MINUTES", "30")
+
+    settings = Settings.from_env()
+
+    assert settings.source_base_url == "https://example.test"
+    assert settings.request_delay_seconds == 0.25
+    assert settings.crawl_window_days == 1
+    assert settings.index_limit == 2
+    assert settings.run_time_budget_minutes == 30
