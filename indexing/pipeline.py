@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import enum
 import logging
 import tempfile
 from pathlib import Path
@@ -16,7 +17,7 @@ from indexing.extractor import ExtractedFile, extract_archive
 from indexing.models import Chunk, DceFile, DceFileStatus, TextChunk
 from indexing.vector_store import VectorStore
 from persistence.file_storage import DocumentStorage
-from persistence.models import TenderStatus
+from persistence.models import Attempts, TenderStatus
 
 logger = logging.getLogger(__name__)
 
@@ -32,15 +33,30 @@ class IndexingTenderRepository(Protocol):
         organization_acronym: str,
         status: TenderStatus,
         last_status: TenderStatus | None = None,
-    ) -> None: ...
+    ) -> Attempts: ...
 
 
 @dataclasses.dataclass(frozen=True)
 class IndexingSummary:
-    """What one indexing run did: tenders indexed and tenders that failed."""
+    """What one indexing run did.
+
+    Attributes:
+        indexed: Tenders that reached INDEXED.
+        failed: Tenders that failed, abandoned ones included.
+        abandoned: Tenders that failed for the MAX_ATTEMPTS-th time.
+    """
 
     indexed: int = 0
     failed: int = 0
+    abandoned: int = 0
+
+
+class _Outcome(enum.Enum):
+    """How indexing one tender ended."""
+
+    INDEXED = "indexed"
+    FAILED = "failed"
+    ABANDONED = "abandoned"
 
 
 class IndexingPipeline:
@@ -51,7 +67,9 @@ class IndexingPipeline:
     tender-level error (S3, unreadable archive, database) marks that tender
     FAILED with last_status set to the last status it completed, and the
     batch moves on to the next tender. Any error not tied to a single DCE
-    file counts as tender-level.
+    file counts as tender-level. Moving to CHUNKING uses up one index
+    attempt; a tender that fails for the MAX_ATTEMPTS-th time is abandoned
+    and the repository never selects it again.
     """
 
     def __init__(
@@ -95,14 +113,18 @@ class IndexingPipeline:
         """
         tenders = self._repository.find_for_indexing(limit)
         logger.info("Indexing %d tender(s)", len(tenders))
-        indexed = sum(self._index_or_fail(tender) for tender in tenders)
-        return IndexingSummary(indexed=indexed, failed=len(tenders) - indexed)
+        outcomes = [self._index_or_fail(tender) for tender in tenders]
+        return IndexingSummary(
+            indexed=outcomes.count(_Outcome.INDEXED),
+            failed=len(outcomes) - outcomes.count(_Outcome.INDEXED),
+            abandoned=outcomes.count(_Outcome.ABANDONED),
+        )
 
-    def _index_or_fail(self, tender: Tender) -> bool:
+    def _index_or_fail(self, tender: Tender) -> _Outcome:
         """Index one tender, marking it FAILED on a tender-level error.
 
         Returns:
-            True if the tender reached INDEXED.
+            INDEXED, FAILED, or ABANDONED for a failure on the last attempt.
         """
         # Tenders read back from the repository always carry their identity.
         assert tender.tender_id and tender.organization_acronym
@@ -118,9 +140,14 @@ class IndexingPipeline:
             self._embed_and_store(tender, key, dce_files)
         except Exception:
             logger.exception("Tender %s failed after %s", archive_name, last_status.value)
-            self._mark_failed(key, archive_name, last_status)
-            return False
-        return True
+            attempts = self._mark_failed(key, archive_name, last_status)
+            if attempts is not None and attempts.index_exhausted:
+                logger.warning(
+                    "Tender %s abandoned after %d index attempts", archive_name, attempts.index
+                )
+                return _Outcome.ABANDONED
+            return _Outcome.FAILED
+        return _Outcome.INDEXED
 
     def _chunk_tender(
         self, key: tuple[str, str], archive_name: str
@@ -197,10 +224,18 @@ class IndexingPipeline:
 
     def _mark_failed(
         self, key: tuple[str, str], archive_name: str, last_status: TenderStatus
-    ) -> None:
+    ) -> Attempts | None:
+        """Mark a tender FAILED, keeping the batch going if that fails too.
+
+        Returns:
+            The tender's attempt counts, or None if the update failed.
+        """
         try:
-            self._repository.update_status(*key, TenderStatus.FAILED, last_status=last_status)
+            return self._repository.update_status(
+                *key, TenderStatus.FAILED, last_status=last_status
+            )
         except Exception:
             # The database may be the reason the tender failed; leave the
             # tender as it is and carry on with the batch.
             logger.exception("Could not mark tender %s FAILED", archive_name)
+            return None

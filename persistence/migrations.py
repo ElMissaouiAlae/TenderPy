@@ -48,6 +48,8 @@ def verify_schema(database: Database) -> bool:
                 "location",
                 "deadline",
                 "status",
+                "download_attempts",
+                "index_attempts",
                 "created_at",
                 "updated_at",
             }

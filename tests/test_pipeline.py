@@ -7,7 +7,12 @@ from core.models import Tender
 from discovery.parser import SearchCriteria
 from indexing.pipeline import IndexingSummary
 from persistence.exceptions import RepositoryError
-from persistence.models import TenderStatus
+from persistence.models import (
+    DOWNLOADABLE_LAST_STATUSES,
+    MAX_ATTEMPTS,
+    Attempts,
+    TenderStatus,
+)
 from pipeline.run import run
 
 # 23:30 UTC on 2 December is already 3 December in Morocco (UTC+1).
@@ -28,6 +33,7 @@ class InMemoryTenderRepository:
     def __init__(self, stored: dict[str, TenderStatus] | None = None) -> None:
         self.statuses: dict[tuple, TenderStatus] = {}
         self.last_statuses: dict[tuple, TenderStatus | None] = {}
+        self.download_attempts: dict[tuple, int] = {}
         for tender_id, status in (stored or {}).items():
             self.statuses[key(tender_id)] = status
             self.last_statuses[key(tender_id)] = None
@@ -43,12 +49,24 @@ class InMemoryTenderRepository:
         return [
             Tender(tender_id=tender_id, organization_acronym=org)
             for (tender_id, org), status in self.statuses.items()
-            if status == TenderStatus.DISCOVERED
+            if self._needs_download((tender_id, org))
         ]
 
+    def _needs_download(self, tender_key: tuple) -> bool:
+        status = self.statuses[tender_key]
+        return status == TenderStatus.DISCOVERED or (
+            status == TenderStatus.FAILED
+            and self.last_statuses[tender_key] in DOWNLOADABLE_LAST_STATUSES
+            and self.download_attempts.get(tender_key, 0) < MAX_ATTEMPTS
+        )
+
     def update_status(self, tender_id, organization_acronym, status, last_status=None):
-        self.statuses[(tender_id, organization_acronym)] = status
-        self.last_statuses[(tender_id, organization_acronym)] = last_status
+        tender_key = (tender_id, organization_acronym)
+        self.statuses[tender_key] = status
+        self.last_statuses[tender_key] = last_status
+        if status == TenderStatus.DOWNLOADING:
+            self.download_attempts[tender_key] = self.download_attempts.get(tender_key, 0) + 1
+        return Attempts(download=self.download_attempts.get(tender_key, 0), index=0)
 
 
 class FakeDiscovery:
@@ -160,7 +178,7 @@ def test_the_summary_line_counts_both_stages_including_tenders_left_by_earlier_r
     )
     discovery = FakeDiscovery(repository, [tender("T1"), tender("T2"), tender("T9")])
     downloaders = FakeDownloaders(failing={"T2"})
-    indexing = FakeIndexing(IndexingSummary(indexed=4, failed=1))
+    indexing = FakeIndexing(IndexingSummary(indexed=4, failed=1, abandoned=1))
 
     with caplog.at_level("INFO", logger="pipeline.run"):
         summary = run_pipeline(repository, discovery, downloaders, indexing)
@@ -169,7 +187,7 @@ def test_the_summary_line_counts_both_stages_including_tenders_left_by_earlier_r
     assert repository.statuses[key("T9")] == TenderStatus.INDEXED
     assert caplog.records[-1].getMessage() == (
         "Pipeline run summary: discovered=3 downloaded=2 download_failures=1 "
-        "indexed=4 indexing_failures=1"
+        "abandoned_at_download=0 indexed=4 indexing_failures=1 abandoned_at_indexing=1"
     )
     assert summary.exit_code == 0
 
@@ -211,3 +229,17 @@ def test_crashed_indexing_exits_non_zero():
     assert repository.statuses[key("T1")] == TenderStatus.UPLOADED
     assert summary.indexing_crashed
     assert summary.exit_code != 0
+
+
+def test_a_tender_whose_download_keeps_failing_is_tried_3_times_across_3_runs_then_skipped():
+    repository = InMemoryTenderRepository()
+    discovery = FakeDiscovery(repository, [tender("T1")])
+    downloaders = FakeDownloaders(failing={"T1"})
+
+    summaries = [run_pipeline(repository, discovery, downloaders) for _ in range(4)]
+
+    assert [s.download_failures for s in summaries] == [1, 1, 1, 0]
+    assert [s.abandoned_at_download for s in summaries] == [0, 0, 1, 0]
+    assert repository.statuses[key("T1")] == TenderStatus.FAILED
+    assert repository.download_attempts[key("T1")] == 3
+    assert all(s.exit_code == 0 for s in summaries)

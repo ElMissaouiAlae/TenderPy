@@ -21,7 +21,12 @@ from indexing.pipeline import IndexingPipeline
 from persistence.config import Settings
 from persistence.exceptions import RepositoryError
 from persistence.file_storage import S3DocumentStorage
-from persistence.models import INDEXABLE_LAST_STATUSES, TenderStatus
+from persistence.models import (
+    INDEXABLE_LAST_STATUSES,
+    MAX_ATTEMPTS,
+    Attempts,
+    TenderStatus,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures" / "indexing"
 EMBEDDING_DIM = Settings(database_url="postgresql://unused").embedding_dim
@@ -70,6 +75,7 @@ class InMemoryTenderRepository:
             self._key(tender): last[0] if last else None for tender, _, *last in tenders
         }
         self.history = {self._key(tender): [] for tender, *_ in tenders}
+        self.index_attempts = {self._key(tender): 0 for tender, *_ in tenders}
 
     @staticmethod
     def _key(tender: Tender) -> tuple:
@@ -81,15 +87,19 @@ class InMemoryTenderRepository:
 
     def _indexable(self, key: tuple) -> bool:
         status = self.statuses[key]
-        return status == TenderStatus.UPLOADED or (
+        ready = status == TenderStatus.UPLOADED or (
             status == TenderStatus.FAILED and self.last_statuses[key] in INDEXABLE_LAST_STATUSES
         )
+        return ready and self.index_attempts[key] < MAX_ATTEMPTS
 
     def update_status(self, tender_id, organization_acronym, status, last_status=None):
         key = (tender_id, organization_acronym)
         self.statuses[key] = status
         self.last_statuses[key] = last_status
         self.history[key].append(status)
+        if status == TenderStatus.CHUNKING:
+            self.index_attempts[key] += 1
+        return Attempts(download=0, index=self.index_attempts[key])
 
 
 class FailingTenderRepository(InMemoryTenderRepository):
@@ -120,7 +130,7 @@ class FailingTenderRepository(InMemoryTenderRepository):
         ):
             self._failed = True
             raise RepositoryError("Failed to update tender status: connection lost")
-        super().update_status(tender_id, organization_acronym, status, last_status)
+        return super().update_status(tender_id, organization_acronym, status, last_status)
 
 
 class InMemoryVectorStore:
@@ -535,6 +545,21 @@ def test_s3_failure_fails_the_tender_with_last_status_uploaded_and_the_batch_con
     assert repository.history[("T2", "ORG")] == SUCCESS_HISTORY
     assert repository.last_statuses[("T2", "ORG")] is None
     assert list(work_root.iterdir()) == []
+
+
+def test_a_tender_that_keeps_failing_is_tried_3_times_across_3_runs_then_abandoned(
+    work_root, chunker
+):
+    pipeline, repository, _, _ = build_pipeline(
+        two_tenders(), {"T2_ORG.zip": single_pdf_archive()}, work_root, chunker
+    )
+
+    summaries = [pipeline.run() for _ in range(4)]
+
+    assert [(s.failed, s.abandoned) for s in summaries] == [(1, 0), (1, 0), (1, 1), (0, 0)]
+    assert repository.history[("T1", "ORG")].count(TenderStatus.CHUNKING) == 3
+    assert repository.statuses[("T1", "ORG")] == TenderStatus.FAILED
+    assert repository.statuses[("T2", "ORG")] == TenderStatus.INDEXED
 
 
 def test_unreadable_top_level_archive_fails_the_tender_with_last_status_uploaded(
