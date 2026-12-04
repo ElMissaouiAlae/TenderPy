@@ -45,7 +45,4 @@ htmlcov/
 # Environment variables
 .env
 
-# Lock files
-uv.lock
-
 .DS_Store

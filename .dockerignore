@@ -1,0 +1,37 @@
+# Secrets and local environments
+.env
+.env.*
+.venv
+venv
+
+# Agent, tracker and editor folders
+.git
+.scratch
+.claude
+.vscode
+.idea
+.deepeval
+
+# Not part of the pipeline
+ui/
+docs/
+evals/
+infra/
+cdk.out/
+
+# Tests
+tests/
+integration_tests/
+
+# Downloads and local data
+downloads/
+.vector_db/
+
+# Caches and build output
+**/__pycache__
+**/*.py[cod]
+.pytest_cache
+.ruff_cache
+*.egg-info
+*.log
+.DS_Store

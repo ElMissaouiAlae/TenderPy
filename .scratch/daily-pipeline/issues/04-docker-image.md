@@ -4,12 +4,14 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
-- [ ] Python 3.11 base image with runtime dependencies only (no `dev` or `infra` groups), installed from `uv.lock`
-- [ ] The bge-m3 weights are downloaded at build time into the image's Hugging Face cache. The model name comes from a build argument that defaults to the `EMBEDDING_MODEL` default
-- [ ] Entry point is `python -m pipeline`
-- [ ] `.dockerignore` keeps out `.env`, `.venv`, `.scratch`, `.claude`, `ui/`, the test folders and download folders
+- [x] Python 3.11 base image with runtime dependencies only (no `dev` or `infra` groups), installed from `uv.lock`
+- [x] The bge-m3 weights are downloaded at build time into the image's Hugging Face cache. The model name comes from a build argument that defaults to the `EMBEDDING_MODEL` default
+- [x] Entry point is `python -m pipeline`
+- [x] `.dockerignore` keeps out `.env`, `.venv`, `.scratch`, `.claude`, `ui/`, the test folders and download folders
 - [ ] Manually verified: `docker run --env-file .env -e CRAWL_WINDOW_DAYS=1 -e INDEX_LIMIT=1` completes with network access to Hugging Face blocked
 
 ## Comments
+
+- Agent: `Dockerfile` and `.dockerignore` added. Docling fetches its layout and tableformer models from Hugging Face when its PDF pipeline starts, so the build runs `python -m indexing.prefetch_models` to load those models as well as bge-m3. The image then runs with `HF_HUB_OFFLINE=1`. `uv.lock` is no longer gitignored, because the image installs from it. Docker is not installed on the agent's machine, so the image has not been built. Verified locally instead: with `HF_HUB_OFFLINE=1` and all HTTP sent to a dead proxy, a fixture PDF is chunked and embedded. The last box needs a human: build the image and run it. Locally S3 needs credentials, for example `-v ~/.aws:/home/app/.aws:ro -e AWS_PROFILE=<profile>`. Possible follow-up: on Linux x86_64 the locked torch is the CUDA build, which makes the image several GB larger than a CPU-only torch would.
