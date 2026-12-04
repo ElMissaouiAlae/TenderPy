@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from core.http import HttpClient
 from core.models import Tender
@@ -31,6 +31,10 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 
     settings = Settings.from_env()
+
+    def clock() -> datetime:
+        return datetime.now(UTC)
+
     database = Database(settings)
     try:
         repository = TenderRepository(database)
@@ -60,15 +64,17 @@ def main() -> int:
                     settings.embedding_model, settings.embedding_dim
                 ),
                 vector_store=PgVectorStore(database),
+                clock=clock,
             )
             summary = run(
                 discover=discover,
                 downloader_factory=downloader_factory,
                 indexing=indexing,
                 repository=repository,
-                clock=lambda: datetime.now(UTC),
+                clock=clock,
                 crawl_window_days=settings.crawl_window_days,
                 index_limit=settings.index_limit,
+                run_time_budget=timedelta(minutes=settings.run_time_budget_minutes),
             )
     finally:
         database.close()

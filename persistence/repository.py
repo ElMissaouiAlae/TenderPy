@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
@@ -10,12 +12,14 @@ from persistence.database import Database
 from persistence.exceptions import RecordNotFoundError, RepositoryError
 from persistence.mapper import to_domain, to_record
 from persistence.models import (
+    INTERRUPTED_INDEXING_STATUSES,
     MAX_ATTEMPTS,
     Attempts,
     TenderRecord,
     TenderStatus,
     failed_after_upload,
     failed_before_upload,
+    interrupted,
 )
 
 # Starting a stage counts one attempt at it.
@@ -226,12 +230,17 @@ class TenderRepository:
         except Exception as exc:
             raise RepositoryError(f"Failed to update tender status: {exc}") from exc
 
-    def find_for_download(self) -> list[Tender]:
+    def find_for_download(self, interrupted_before: datetime | None = None) -> list[Tender]:
         """Return every tender that still needs its DCE archive, oldest record first.
 
         That is every DISCOVERED tender, whichever run discovered it, and
-        every tender that FAILED before upload with fewer than MAX_ATTEMPTS
-        download attempts.
+        every tender with fewer than MAX_ATTEMPTS download attempts that
+        FAILED before upload or was left at DOWNLOADING by a killed run.
+
+        Args:
+            interrupted_before: When this run's downloads started. A tender
+                at DOWNLOADING last written before then was interrupted;
+                None selects no interrupted tenders.
 
         Returns:
             Matching domain Tender objects, ordered by record id.
@@ -247,7 +256,10 @@ class TenderRepository:
                         or_(
                             TenderRecord.status == TenderStatus.DISCOVERED.value,
                             and_(
-                                failed_before_upload(),
+                                or_(
+                                    failed_before_upload(),
+                                    interrupted({TenderStatus.DOWNLOADING}, interrupted_before),
+                                ),
                                 TenderRecord.download_attempts < MAX_ATTEMPTS,
                             ),
                         )
@@ -258,16 +270,22 @@ class TenderRepository:
         except Exception as exc:
             raise RepositoryError(f"Failed to find tenders to download: {exc}") from exc
 
-    def find_for_indexing(self, limit: int | None = None) -> list[Tender]:
+    def find_for_indexing(
+        self, limit: int | None = None, interrupted_before: datetime | None = None
+    ) -> list[Tender]:
         """Return the tenders ready to index, oldest record first.
 
-        A tender is ready when it is UPLOADED, or FAILED with a last_status
-        of UPLOADED or later (its DCE archive is in S3, so indexing can be
-        retried). Tenders with MAX_ATTEMPTS or more index attempts are
-        abandoned and never selected.
+        A tender is ready when it is UPLOADED, FAILED with a last_status of
+        UPLOADED or later (its DCE archive is in S3, so indexing can be
+        retried), or left at CHUNKING, CHUNKED or EMBEDDING by a killed run.
+        Tenders with MAX_ATTEMPTS or more index attempts are abandoned and
+        never selected.
 
         Args:
             limit: Maximum number of tenders to return; None returns them all.
+            interrupted_before: When this indexing run started. A tender in
+                progress last written before then was interrupted; None
+                selects no interrupted tenders.
 
         Returns:
             Matching domain Tender objects, ordered by record id.
@@ -283,6 +301,7 @@ class TenderRepository:
                         or_(
                             TenderRecord.status == TenderStatus.UPLOADED.value,
                             failed_after_upload(),
+                            interrupted(INTERRUPTED_INDEXING_STATUSES, interrupted_before),
                         ),
                         TenderRecord.index_attempts < MAX_ATTEMPTS,
                     )

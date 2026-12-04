@@ -1,6 +1,6 @@
 """Tests for pipeline.run: a crawl run then indexing, with in-memory fakes."""
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 from core.exceptions import HttpRequestError
 from core.models import Tender
@@ -19,6 +19,17 @@ from pipeline.run import run
 NOW = datetime(2026, 12, 2, 23, 30, tzinfo=UTC)
 
 
+class TickingClock:
+    """A clock that moves on a minute each time it is read, starting at NOW."""
+
+    def __init__(self) -> None:
+        self.now = NOW - timedelta(minutes=1)
+
+    def __call__(self) -> datetime:
+        self.now += timedelta(minutes=1)
+        return self.now
+
+
 def tender(tender_id: str) -> Tender:
     return Tender(tender_id=tender_id, organization_acronym="ORG")
 
@@ -30,33 +41,48 @@ def key(tender_id: str) -> tuple[str, str]:
 class InMemoryTenderRepository:
     """Tender statuses in record order, like tender_records."""
 
-    def __init__(self, stored: dict[str, TenderStatus] | None = None) -> None:
+    def __init__(
+        self, stored: dict[str, TenderStatus] | None = None, clock=lambda: NOW
+    ) -> None:
+        self._clock = clock
         self.statuses: dict[tuple, TenderStatus] = {}
         self.last_statuses: dict[tuple, TenderStatus | None] = {}
         self.download_attempts: dict[tuple, int] = {}
+        # Stored rows were last written by an earlier run unless a test says otherwise.
+        self.updated_at: dict[tuple, datetime] = {}
         for tender_id, status in (stored or {}).items():
             self.statuses[key(tender_id)] = status
             self.last_statuses[key(tender_id)] = None
+            self.updated_at[key(tender_id)] = NOW - timedelta(days=1)
 
     def save_many(self, tenders: list[Tender]) -> None:
-        # An upsert: a tender found again keeps its status.
+        # An upsert: a tender found again keeps its status but is written now.
         for found in tenders:
             found_key = (found.tender_id, found.organization_acronym)
             self.statuses.setdefault(found_key, TenderStatus.DISCOVERED)
             self.last_statuses.setdefault(found_key, None)
+            self.updated_at[found_key] = self._clock()
 
-    def find_for_download(self) -> list[Tender]:
+    def find_for_download(self, interrupted_before: datetime | None = None) -> list[Tender]:
         return [
             Tender(tender_id=tender_id, organization_acronym=org)
             for (tender_id, org), status in self.statuses.items()
-            if self._needs_download((tender_id, org))
+            if self._needs_download((tender_id, org), interrupted_before)
         ]
 
-    def _needs_download(self, tender_key: tuple) -> bool:
+    def _needs_download(self, tender_key: tuple, interrupted_before: datetime | None) -> bool:
         status = self.statuses[tender_key]
-        return status == TenderStatus.DISCOVERED or (
+        failed = (
             status == TenderStatus.FAILED
             and self.last_statuses[tender_key] in DOWNLOADABLE_LAST_STATUSES
+        )
+        interrupted = (
+            interrupted_before is not None
+            and status == TenderStatus.DOWNLOADING
+            and self.updated_at[tender_key] < interrupted_before
+        )
+        return status == TenderStatus.DISCOVERED or (
+            (failed or interrupted)
             and self.download_attempts.get(tender_key, 0) < MAX_ATTEMPTS
         )
 
@@ -64,6 +90,7 @@ class InMemoryTenderRepository:
         tender_key = (tender_id, organization_acronym)
         self.statuses[tender_key] = status
         self.last_statuses[tender_key] = last_status
+        self.updated_at[tender_key] = self._clock()
         if status == TenderStatus.DOWNLOADING:
             self.download_attempts[tender_key] = self.download_attempts.get(tender_key, 0) + 1
         return Attempts(download=self.download_attempts.get(tender_key, 0), index=0)
@@ -117,9 +144,11 @@ class FakeIndexing:
         self._summary = summary or IndexingSummary()
         self._error = error
         self.limits: list[int | None] = []
+        self.budget_ends: list[datetime | None] = []
 
-    def run(self, limit: int | None = None) -> IndexingSummary:
+    def run(self, limit: int | None = None, budget_ends_at: datetime | None = None) -> IndexingSummary:
         self.limits.append(limit)
+        self.budget_ends.append(budget_ends_at)
         if self._error is not None:
             raise self._error
         return self._summary
@@ -132,15 +161,18 @@ def run_pipeline(
     indexing=None,
     crawl_window_days=3,
     index_limit=None,
+    clock=lambda: NOW,
+    run_time_budget=timedelta(hours=6),
 ):
     return run(
         discover=discovery,
         downloader_factory=downloaders or FakeDownloaders(),
         indexing=indexing or FakeIndexing(),
         repository=repository,
-        clock=lambda: NOW,
+        clock=clock,
         crawl_window_days=crawl_window_days,
         index_limit=index_limit,
+        run_time_budget=run_time_budget,
     )
 
 
@@ -187,7 +219,8 @@ def test_the_summary_line_counts_both_stages_including_tenders_left_by_earlier_r
     assert repository.statuses[key("T9")] == TenderStatus.INDEXED
     assert caplog.records[-1].getMessage() == (
         "Pipeline run summary: discovered=3 downloaded=2 download_failures=1 "
-        "abandoned_at_download=0 indexed=4 indexing_failures=1 abandoned_at_indexing=1"
+        "abandoned_at_download=0 indexed=4 indexing_failures=1 abandoned_at_indexing=1 "
+        "not_reached_by_time_budget=0"
     )
     assert summary.exit_code == 0
 
@@ -243,3 +276,49 @@ def test_a_tender_whose_download_keeps_failing_is_tried_3_times_across_3_runs_th
     assert repository.statuses[key("T1")] == TenderStatus.FAILED
     assert repository.download_attempts[key("T1")] == 3
     assert all(s.exit_code == 0 for s in summaries)
+
+
+def test_tenders_left_at_downloading_by_an_earlier_run_are_downloaded_and_use_an_attempt():
+    clock = TickingClock()
+    # EARLIER-FOUND-AGAIN is in this run's discovery results too.
+    repository = InMemoryTenderRepository(
+        {
+            "EARLIER": TenderStatus.DOWNLOADING,
+            "EARLIER-FOUND-AGAIN": TenderStatus.DOWNLOADING,
+            "OTHER-RUN": TenderStatus.DOWNLOADING,
+        },
+        clock=clock,
+    )
+    repository.download_attempts[key("EARLIER")] = 1
+    # Another run moved this one after this run started: it is not interrupted.
+    repository.updated_at[key("OTHER-RUN")] = NOW + timedelta(days=1)
+    discovery = FakeDiscovery(repository, [tender("EARLIER-FOUND-AGAIN")])
+    downloaders = FakeDownloaders()
+
+    summary = run_pipeline(repository, discovery, downloaders, clock=clock)
+
+    assert sorted(downloaders.downloaded) == ["EARLIER", "EARLIER-FOUND-AGAIN"]
+    assert repository.statuses[key("EARLIER")] == TenderStatus.UPLOADED
+    assert repository.download_attempts[key("EARLIER")] == 2
+    assert repository.statuses[key("OTHER-RUN")] == TenderStatus.DOWNLOADING
+    assert summary.downloaded == 2
+
+
+def test_indexing_stops_at_the_time_budget_counted_from_the_run_start(caplog):
+    clock = TickingClock()
+    repository = InMemoryTenderRepository(clock=clock)
+    discovery = FakeDiscovery(repository, [])
+    indexing = FakeIndexing(IndexingSummary(indexed=1, not_reached_by_time_budget=4))
+
+    with caplog.at_level("INFO", logger="pipeline.run"):
+        run_pipeline(
+            repository,
+            discovery,
+            indexing=indexing,
+            clock=clock,
+            run_time_budget=timedelta(minutes=90),
+        )
+
+    # The run reads the clock first, when it starts.
+    assert indexing.budget_ends == [datetime(2026, 12, 3, 1, 0, tzinfo=UTC)]
+    assert caplog.records[-1].getMessage().endswith(" not_reached_by_time_budget=4")

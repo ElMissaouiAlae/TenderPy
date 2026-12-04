@@ -6,6 +6,8 @@ import dataclasses
 import enum
 import logging
 import tempfile
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
@@ -25,7 +27,9 @@ logger = logging.getLogger(__name__)
 class IndexingTenderRepository(Protocol):
     """The tender repository operations the pipeline needs."""
 
-    def find_for_indexing(self, limit: int | None = None) -> list[Tender]: ...
+    def find_for_indexing(
+        self, limit: int | None = None, interrupted_before: datetime | None = None
+    ) -> list[Tender]: ...
 
     def update_status(
         self,
@@ -44,11 +48,14 @@ class IndexingSummary:
         indexed: Tenders that reached INDEXED.
         failed: Tenders that failed, abandoned ones included.
         abandoned: Tenders that failed for the MAX_ATTEMPTS-th time.
+        not_reached_by_time_budget: Selected tenders never started because
+            the time budget had ended; they are left for the next run.
     """
 
     indexed: int = 0
     failed: int = 0
     abandoned: int = 0
+    not_reached_by_time_budget: int = 0
 
 
 class _Outcome(enum.Enum):
@@ -80,6 +87,7 @@ class IndexingPipeline:
         embedder: Embedder,
         vector_store: VectorStore,
         work_root: Path | None = None,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         """Initialize the pipeline with its collaborators.
 
@@ -91,6 +99,7 @@ class IndexingPipeline:
             vector_store: Persists DCE files and their chunks.
             work_root: Directory per-tender temp folders are created in;
                 defaults to the system temp directory.
+            clock: Returns the current time (timezone-aware).
         """
         self._repository = repository
         self._document_storage = document_storage
@@ -98,26 +107,43 @@ class IndexingPipeline:
         self._embedder = embedder
         self._vector_store = vector_store
         self._work_root = work_root
+        self._clock = clock
 
-    def run(self, limit: int | None = None) -> IndexingSummary:
+    def run(
+        self, limit: int | None = None, budget_ends_at: datetime | None = None
+    ) -> IndexingSummary:
         """Index the tenders that are UPLOADED or failed after upload.
 
-        A retried FAILED tender restarts from the download of its DCE archive.
+        A tender a killed run left at CHUNKING, CHUNKED or EMBEDDING is
+        retried too. A retried tender restarts from the download of its DCE
+        archive and uses up an index attempt. Once `budget_ends_at` has
+        passed, no new tender is started; the one in progress is finished.
 
         Args:
             limit: Maximum number of tenders to index, oldest record first;
                 None indexes every ready tender.
+            budget_ends_at: When to stop starting tenders; None for no time budget.
 
         Returns:
-            How many tenders were indexed and how many failed.
+            How many tenders were indexed, failed, and not reached.
         """
-        tenders = self._repository.find_for_indexing(limit)
+        started_at = self._clock()
+        tenders = self._repository.find_for_indexing(limit, interrupted_before=started_at)
         logger.info("Indexing %d tender(s)", len(tenders))
-        outcomes = [self._index_or_fail(tender) for tender in tenders]
+        outcomes: list[_Outcome] = []
+        for tender in tenders:
+            if budget_ends_at is not None and self._clock() >= budget_ends_at:
+                logger.warning(
+                    "Time budget used up: %d tender(s) left for the next run",
+                    len(tenders) - len(outcomes),
+                )
+                break
+            outcomes.append(self._index_or_fail(tender))
         return IndexingSummary(
             indexed=outcomes.count(_Outcome.INDEXED),
             failed=len(outcomes) - outcomes.count(_Outcome.INDEXED),
             abandoned=outcomes.count(_Outcome.ABANDONED),
+            not_reached_by_time_budget=len(tenders) - len(outcomes),
         )
 
     def _index_or_fail(self, tender: Tender) -> _Outcome:
