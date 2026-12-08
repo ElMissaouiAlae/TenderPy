@@ -1,0 +1,10 @@
+{
+  "app": "uv run --group infra python app.py",
+  "context": {
+    "dbUrlSecretName": "",
+    "s3BucketName": "",
+    "s3Region": "",
+    "alertEmail": "",
+    "pipelineSettings": {}
+  }
+}

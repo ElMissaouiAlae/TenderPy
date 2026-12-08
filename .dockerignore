@@ -12,12 +12,19 @@ venv
 .idea
 .deepeval
 
-# Not part of the pipeline
+# Not part of the pipeline (kept out so that editing them doesn't change the
+# image, which would give the deployed task a new revision)
 ui/
 docs/
 evals/
 infra/
 cdk.out/
+api/
+retrieval/
+alembic/
+alembic.ini
+requirements.txt
+*.md
 
 # Tests
 tests/
