@@ -11,7 +11,7 @@ from downloader import TenderDownloader
 from persistence import Database, Settings, TenderRepository, TenderStatus
 from persistence.file_storage import S3DocumentStorage
 
-from .config import BASE_URL, REQUEST_DELAY, logger
+from .config import logger
 from .helpers import log_http_error
 
 BATCH_SIZE = 5
@@ -39,11 +39,14 @@ def test_date_range_search():
         repository = TenderRepository(database)
         document_storage = S3DocumentStorage(settings)
 
-        with HttpClient(base_url=BASE_URL, timeout=30, request_delay=REQUEST_DELAY) as http_client:
+        base_url = settings.source_base_url
+        with HttpClient(
+            base_url=base_url, timeout=30, request_delay=settings.request_delay_seconds
+        ) as http_client:
             session = SearchSession(http_client)
 
             # Initialize session
-            init_url = f"{BASE_URL}/index.php?page=entreprise.EntrepriseAdvancedSearch"
+            init_url = f"{base_url}/index.php?page=entreprise.EntrepriseAdvancedSearch"
             logger.info(f"Initializing session with: {init_url}")
             session.initialize(init_url)
             logger.info(f"Session initialized successfully. PRADO state: {session.state.prado_page_state[:50] if session.state.prado_page_state else 'None'}...")

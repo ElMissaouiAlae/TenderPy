@@ -53,6 +53,13 @@ class DoclingChunker:
         )
         self._chunker = HybridChunker(tokenizer=tokenizer)
 
+    def load_pdf_models(self) -> None:
+        """Load Docling's PDF models now instead of on the first PDF.
+
+        Models missing from the Hugging Face cache are downloaded into it.
+        """
+        self._converter.initialize_pipeline(InputFormat.PDF)
+
     def chunk(self, path: Path) -> list[TextChunk]:
         """Convert the file at path and return its chunks in document order.
 

@@ -7,6 +7,7 @@ store and the tender repository are fakes.
 import hashlib
 import zipfile
 from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 
@@ -21,10 +22,17 @@ from indexing.pipeline import IndexingPipeline
 from persistence.config import Settings
 from persistence.exceptions import RepositoryError
 from persistence.file_storage import S3DocumentStorage
-from persistence.models import INDEXABLE_LAST_STATUSES, TenderStatus
+from persistence.models import (
+    INDEXABLE_LAST_STATUSES,
+    INTERRUPTED_INDEXING_STATUSES,
+    MAX_ATTEMPTS,
+    Attempts,
+    TenderStatus,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures" / "indexing"
 EMBEDDING_DIM = Settings(database_url="postgresql://unused").embedding_dim
+RUN_START = datetime(2026, 12, 4, 2, 0, tzinfo=UTC)
 
 
 class FakeS3Client:
@@ -70,26 +78,42 @@ class InMemoryTenderRepository:
             self._key(tender): last[0] if last else None for tender, _, *last in tenders
         }
         self.history = {self._key(tender): [] for tender, *_ in tenders}
+        self.index_attempts = {self._key(tender): 0 for tender, *_ in tenders}
+        # Stored rows were last written by an earlier run unless a test says otherwise.
+        self.updated_at = {self._key(tender): RUN_START - timedelta(days=1) for tender, *_ in tenders}
 
     @staticmethod
     def _key(tender: Tender) -> tuple:
         return tender.tender_id, tender.organization_acronym
 
-    def find_for_indexing(self, limit: int) -> list[Tender]:
-        matching = [t for t in self._tenders if self._indexable(self._key(t))]
-        return matching[:limit]
+    def find_for_indexing(
+        self, limit: int | None = None, interrupted_before: datetime | None = None
+    ) -> list[Tender]:
+        matching = [
+            t for t in self._tenders if self._indexable(self._key(t), interrupted_before)
+        ]
+        return matching if limit is None else matching[:limit]
 
-    def _indexable(self, key: tuple) -> bool:
+    def _indexable(self, key: tuple, interrupted_before: datetime | None) -> bool:
         status = self.statuses[key]
-        return status == TenderStatus.UPLOADED or (
+        ready = status == TenderStatus.UPLOADED or (
             status == TenderStatus.FAILED and self.last_statuses[key] in INDEXABLE_LAST_STATUSES
         )
+        interrupted = (
+            interrupted_before is not None
+            and status in INTERRUPTED_INDEXING_STATUSES
+            and self.updated_at[key] < interrupted_before
+        )
+        return (ready or interrupted) and self.index_attempts[key] < MAX_ATTEMPTS
 
     def update_status(self, tender_id, organization_acronym, status, last_status=None):
         key = (tender_id, organization_acronym)
         self.statuses[key] = status
         self.last_statuses[key] = last_status
         self.history[key].append(status)
+        if status == TenderStatus.CHUNKING:
+            self.index_attempts[key] += 1
+        return Attempts(download=0, index=self.index_attempts[key])
 
 
 class FailingTenderRepository(InMemoryTenderRepository):
@@ -120,7 +144,7 @@ class FailingTenderRepository(InMemoryTenderRepository):
         ):
             self._failed = True
             raise RepositoryError("Failed to update tender status: connection lost")
-        super().update_status(tender_id, organization_acronym, status, last_status)
+        return super().update_status(tender_id, organization_acronym, status, last_status)
 
 
 class InMemoryVectorStore:
@@ -191,8 +215,25 @@ def work_root(tmp_path):
     return root
 
 
+class FakeClock:
+    """A clock that stands still until a test moves it."""
+
+    def __init__(self, now: datetime) -> None:
+        self.now = now
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
 def build_pipeline(
-    tenders, objects, work_root, chunker, embedder=None, repository=None, vector_store=None
+    tenders,
+    objects,
+    work_root,
+    chunker,
+    embedder=None,
+    repository=None,
+    vector_store=None,
+    clock=None,
 ):
     repository = repository or InMemoryTenderRepository(tenders)
     s3_client = FakeS3Client(objects, work_root)
@@ -207,6 +248,7 @@ def build_pipeline(
         embedder=embedder or FakeEmbedder(),
         vector_store=vector_store,
         work_root=work_root,
+        clock=clock or FakeClock(RUN_START),
     )
     return pipeline, repository, vector_store, s3_client
 
@@ -311,6 +353,27 @@ def test_temp_folder_exists_only_while_its_tender_is_processed(work_root, chunke
     assert [len(listing) for listing in s3_client.work_root_listings] == [1, 1]
     assert s3_client.work_root_listings[0] != s3_client.work_root_listings[1]
     assert list(work_root.iterdir()) == []
+
+
+def test_without_a_limit_every_ready_tender_is_indexed_and_counted(work_root, chunker):
+    tenders = [
+        (Tender(tender_id=key, organization_acronym="ORG"), TenderStatus.UPLOADED)
+        for key in "ABC"
+    ]
+    archive = single_pdf_archive()
+    pipeline, repository, _, _ = build_pipeline(
+        tenders,
+        {"A_ORG.zip": archive, "C_ORG.zip": archive},
+        work_root,
+        chunker,
+    )
+
+    summary = pipeline.run()
+
+    assert repository.statuses[("A", "ORG")] == TenderStatus.INDEXED
+    assert repository.statuses[("B", "ORG")] == TenderStatus.FAILED
+    assert repository.statuses[("C", "ORG")] == TenderStatus.INDEXED
+    assert (summary.indexed, summary.failed) == (2, 1)
 
 
 @pytest.mark.slow
@@ -516,6 +579,21 @@ def test_s3_failure_fails_the_tender_with_last_status_uploaded_and_the_batch_con
     assert list(work_root.iterdir()) == []
 
 
+def test_a_tender_that_keeps_failing_is_tried_3_times_across_3_runs_then_abandoned(
+    work_root, chunker
+):
+    pipeline, repository, _, _ = build_pipeline(
+        two_tenders(), {"T2_ORG.zip": single_pdf_archive()}, work_root, chunker
+    )
+
+    summaries = [pipeline.run() for _ in range(4)]
+
+    assert [(s.failed, s.abandoned) for s in summaries] == [(1, 0), (1, 0), (1, 1), (0, 0)]
+    assert repository.history[("T1", "ORG")].count(TenderStatus.CHUNKING) == 3
+    assert repository.statuses[("T1", "ORG")] == TenderStatus.FAILED
+    assert repository.statuses[("T2", "ORG")] == TenderStatus.INDEXED
+
+
 def test_unreadable_top_level_archive_fails_the_tender_with_last_status_uploaded(
     work_root, chunker
 ):
@@ -714,3 +792,72 @@ def test_failure_while_rewriting_a_tender_leaves_its_previous_files_and_chunks_i
     assert repository.statuses[("T1", "ORG")] == TenderStatus.FAILED
     assert repository.last_statuses[("T1", "ORG")] == TenderStatus.CHUNKED
     assert vector_store.files[("T1", "ORG")] == first_run_files
+
+
+class SlowTenderRepository(InMemoryTenderRepository):
+    """Each tender takes an hour of the clock from the moment it starts chunking."""
+
+    def __init__(self, tenders: list[tuple], clock: FakeClock) -> None:
+        super().__init__(tenders)
+        self._clock = clock
+
+    def update_status(self, tender_id, organization_acronym, status, last_status=None):
+        if status == TenderStatus.CHUNKING:
+            self._clock.now += timedelta(hours=1)
+        return super().update_status(tender_id, organization_acronym, status, last_status)
+
+
+def test_once_the_time_budget_ends_no_new_tender_starts_but_the_one_in_progress_finishes(
+    work_root, chunker
+):
+    tenders = [
+        (Tender(tender_id=key, organization_acronym="ORG"), TenderStatus.UPLOADED)
+        for key in ("T1", "T2", "T3")
+    ]
+    clock = FakeClock(RUN_START)
+    archive = single_pdf_archive()
+    pipeline, repository, _, _ = build_pipeline(
+        tenders,
+        {f"{key}_ORG.zip": archive for key in ("T1", "T2", "T3")},
+        work_root,
+        chunker,
+        repository=SlowTenderRepository(tenders, clock),
+        clock=clock,
+    )
+
+    # T1 starts before the time budget ends and runs past it.
+    summary = pipeline.run(budget_ends_at=RUN_START + timedelta(minutes=30))
+
+    assert repository.history[("T1", "ORG")] == SUCCESS_HISTORY
+    assert repository.history[("T2", "ORG")] == []
+    assert repository.history[("T3", "ORG")] == []
+    assert (summary.indexed, summary.failed, summary.not_reached_by_time_budget) == (1, 0, 2)
+
+
+@pytest.mark.parametrize(
+    "status", [TenderStatus.CHUNKING, TenderStatus.CHUNKED, TenderStatus.EMBEDDING]
+)
+def test_a_tender_left_mid_indexing_by_an_earlier_run_is_indexed_and_uses_an_attempt(
+    work_root, chunker, status
+):
+    tenders = [
+        (Tender(tender_id="EARLIER", organization_acronym="ORG"), status),
+        (Tender(tender_id="THIS-RUN", organization_acronym="ORG"), status),
+    ]
+    archive = single_pdf_archive()
+    pipeline, repository, _, _ = build_pipeline(
+        tenders,
+        {"EARLIER_ORG.zip": archive, "THIS-RUN_ORG.zip": archive},
+        work_root,
+        chunker,
+    )
+    repository.index_attempts[("EARLIER", "ORG")] = 1
+    # Another run moved this one after this run started: it is not interrupted.
+    repository.updated_at[("THIS-RUN", "ORG")] = RUN_START + timedelta(seconds=1)
+
+    summary = pipeline.run()
+
+    assert repository.history[("EARLIER", "ORG")] == SUCCESS_HISTORY
+    assert repository.index_attempts[("EARLIER", "ORG")] == 2
+    assert repository.history[("THIS-RUN", "ORG")] == []
+    assert summary.indexed == 1

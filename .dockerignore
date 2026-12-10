@@ -1,0 +1,44 @@
+# Secrets and local environments
+.env
+.env.*
+.venv
+venv
+
+# Agent, tracker and editor folders
+.git
+.scratch
+.claude
+.vscode
+.idea
+.deepeval
+
+# Not part of the pipeline (kept out so that editing them doesn't change the
+# image, which would give the deployed task a new revision)
+ui/
+docs/
+evals/
+infra/
+cdk.out/
+api/
+retrieval/
+alembic/
+alembic.ini
+requirements.txt
+*.md
+
+# Tests
+tests/
+integration_tests/
+
+# Downloads and local data
+downloads/
+.vector_db/
+
+# Caches and build output
+**/__pycache__
+**/*.py[cod]
+.pytest_cache
+.ruff_cache
+*.egg-info
+*.log
+.DS_Store

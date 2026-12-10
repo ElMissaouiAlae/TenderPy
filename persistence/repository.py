@@ -2,14 +2,31 @@
 
 from __future__ import annotations
 
-from sqlalchemy import func, or_, select, update
+from datetime import datetime
+
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from core.models import Tender
 from persistence.database import Database
 from persistence.exceptions import RecordNotFoundError, RepositoryError
 from persistence.mapper import to_domain, to_record
-from persistence.models import TenderRecord, TenderStatus, failed_after_upload
+from persistence.models import (
+    INTERRUPTED_INDEXING_STATUSES,
+    MAX_ATTEMPTS,
+    Attempts,
+    TenderRecord,
+    TenderStatus,
+    failed_after_upload,
+    failed_before_upload,
+    interrupted,
+)
+
+# Starting a stage counts one attempt at it.
+_ATTEMPT_COLUMNS = {
+    TenderStatus.DOWNLOADING: TenderRecord.download_attempts,
+    TenderStatus.CHUNKING: TenderRecord.index_attempts,
+}
 
 
 class TenderRepository:
@@ -148,7 +165,7 @@ class TenderRepository:
         organization_acronym: str,
         status: TenderStatus,
         last_status: TenderStatus | None = None,
-    ) -> None:
+    ) -> Attempts:
         """Update a tender's status after its initial insert.
 
         On a failure transition (`status=TenderStatus.FAILED`), pass the
@@ -156,12 +173,18 @@ class TenderRepository:
         successful transition, omit `last_status` (or pass None) to clear it
         back to null.
 
+        Moving to DOWNLOADING adds 1 to the tender's download attempts, and
+        moving to CHUNKING adds 1 to its index attempts.
+
         Args:
             tender_id: Tender identifier.
             organization_acronym: Organization acronym.
             status: New status to set.
             last_status: Last successfully reached status, recorded only on
                 a failure transition. Defaults to None, clearing the column.
+
+        Returns:
+            The tender's attempt counts after the update.
 
         Raises:
             ValueError: if `last_status` is given for a non-FAILED status.
@@ -176,6 +199,14 @@ class TenderRepository:
             raise ValueError(
                 f"last_status is only meaningful when status=FAILED, got status={status!r}"
             )
+        values = {
+            "status": status.value,
+            "last_status": last_status.value if last_status is not None else None,
+            "updated_at": func.now(),
+        }
+        attempt_column = _ATTEMPT_COLUMNS.get(status)
+        if attempt_column is not None:
+            values[attempt_column.key] = attempt_column + 1
         try:
             with self._database.session() as session:
                 stmt = (
@@ -184,32 +215,77 @@ class TenderRepository:
                         TenderRecord.tender_id == tender_id,
                         TenderRecord.organization_acronym == organization_acronym,
                     )
-                    .values(
-                        status=status.value,
-                        last_status=last_status.value if last_status is not None else None,
-                        updated_at=func.now(),
-                    )
+                    .values(values)
+                    .returning(TenderRecord.download_attempts, TenderRecord.index_attempts)
                 )
-                result = session.execute(stmt)
-                if result.rowcount == 0:
+                row = session.execute(stmt).first()
+                if row is None:
                     raise RecordNotFoundError(
                         f"No tender found for tender_id={tender_id!r}, "
                         f"organization_acronym={organization_acronym!r}"
                     )
+                return Attempts(download=row.download_attempts, index=row.index_attempts)
         except RecordNotFoundError:
             raise
         except Exception as exc:
             raise RepositoryError(f"Failed to update tender status: {exc}") from exc
 
-    def find_for_indexing(self, limit: int) -> list[Tender]:
-        """Return up to `limit` tenders ready to index, oldest record first.
+    def find_for_download(self, interrupted_before: datetime | None = None) -> list[Tender]:
+        """Return every tender that still needs its DCE archive, oldest record first.
 
-        A tender is ready when it is UPLOADED, or FAILED with a last_status
-        of UPLOADED or later (its DCE archive is in S3, so indexing can be
-        retried).
+        That is every DISCOVERED tender, whichever run discovered it, and
+        every tender with fewer than MAX_ATTEMPTS download attempts that
+        FAILED before upload or was left at DOWNLOADING by a killed run.
 
         Args:
-            limit: Maximum number of tenders to return.
+            interrupted_before: When this run's downloads started. A tender
+                at DOWNLOADING last written before then was interrupted;
+                None selects no interrupted tenders.
+
+        Returns:
+            Matching domain Tender objects, ordered by record id.
+
+        Raises:
+            RepositoryError: if the query fails.
+        """
+        try:
+            with self._database.session() as session:
+                stmt = (
+                    select(TenderRecord)
+                    .where(
+                        or_(
+                            TenderRecord.status == TenderStatus.DISCOVERED.value,
+                            and_(
+                                or_(
+                                    failed_before_upload(),
+                                    interrupted({TenderStatus.DOWNLOADING}, interrupted_before),
+                                ),
+                                TenderRecord.download_attempts < MAX_ATTEMPTS,
+                            ),
+                        )
+                    )
+                    .order_by(TenderRecord.id)
+                )
+                return [to_domain(record) for record in session.scalars(stmt)]
+        except Exception as exc:
+            raise RepositoryError(f"Failed to find tenders to download: {exc}") from exc
+
+    def find_for_indexing(
+        self, limit: int | None = None, interrupted_before: datetime | None = None
+    ) -> list[Tender]:
+        """Return the tenders ready to index, oldest record first.
+
+        A tender is ready when it is UPLOADED, FAILED with a last_status of
+        UPLOADED or later (its DCE archive is in S3, so indexing can be
+        retried), or left at CHUNKING, CHUNKED or EMBEDDING by a killed run.
+        Tenders with MAX_ATTEMPTS or more index attempts are abandoned and
+        never selected.
+
+        Args:
+            limit: Maximum number of tenders to return; None returns them all.
+            interrupted_before: When this indexing run started. A tender in
+                progress last written before then was interrupted; None
+                selects no interrupted tenders.
 
         Returns:
             Matching domain Tender objects, ordered by record id.
@@ -225,7 +301,9 @@ class TenderRepository:
                         or_(
                             TenderRecord.status == TenderStatus.UPLOADED.value,
                             failed_after_upload(),
-                        )
+                            interrupted(INTERRUPTED_INDEXING_STATUSES, interrupted_before),
+                        ),
+                        TenderRecord.index_attempts < MAX_ATTEMPTS,
                     )
                     .order_by(TenderRecord.id)
                     .limit(limit)

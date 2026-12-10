@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from enum import Enum
 from typing import ClassVar
@@ -19,6 +21,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     and_,
+    false,
     func,
     or_,
 )
@@ -58,6 +61,40 @@ INDEXABLE_LAST_STATUSES = frozenset(
 )
 
 
+# A FAILED tender whose last_status is DISCOVERED never got its DCE archive,
+# so the crawl run can fetch it again. DOWNLOADING appears as a last_status
+# only on rows written by the old integration test.
+DOWNLOADABLE_LAST_STATUSES = frozenset({TenderStatus.DISCOVERED, TenderStatus.DOWNLOADING})
+
+# A tender a killed run left at one of these statuses is an interrupted
+# tender: the next run retries it as if it had failed at UPLOADED.
+INTERRUPTED_INDEXING_STATUSES = frozenset(
+    {TenderStatus.CHUNKING, TenderStatus.CHUNKED, TenderStatus.EMBEDDING}
+)
+
+# A tender that has failed the same stage this many times is an abandoned
+# tender: it stays FAILED and no run retries it.
+MAX_ATTEMPTS = 3
+
+
+@dataclass(frozen=True)
+class Attempts:
+    """How many times a tender has started each stage: download and indexing."""
+
+    download: int
+    index: int
+
+    @property
+    def download_exhausted(self) -> bool:
+        """True once the tender has used up its download attempts."""
+        return self.download >= MAX_ATTEMPTS
+
+    @property
+    def index_exhausted(self) -> bool:
+        """True once the tender has used up its index attempts."""
+        return self.index >= MAX_ATTEMPTS
+
+
 class TenderRecord(Base):
     """ORM model representing a tender record in the database.
 
@@ -79,6 +116,8 @@ class TenderRecord(Base):
         status: Current processing status (VARCHAR for flexibility).
         last_status: Last status successfully reached before a failure;
             null unless status is FAILED.
+        download_attempts: Times the tender has moved to DOWNLOADING.
+        index_attempts: Times the tender has moved to CHUNKING.
         created_at: Timestamp when record was first created.
         updated_at: Timestamp when record was last updated.
     """
@@ -100,6 +139,8 @@ class TenderRecord(Base):
         String(20), default=TenderStatus.DISCOVERED.value, index=True
     )
     last_status: Mapped[str | None] = mapped_column(String(20))
+    download_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    index_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(default=datetime.now)
     updated_at: Mapped[datetime] = mapped_column(default=datetime.now, onupdate=datetime.now)
 
@@ -113,6 +154,31 @@ def failed_after_upload() -> ColumnElement[bool]:
     return and_(
         TenderRecord.status == TenderStatus.FAILED.value,
         TenderRecord.last_status.in_([status.value for status in INDEXABLE_LAST_STATUSES]),
+    )
+
+
+def failed_before_upload() -> ColumnElement[bool]:
+    """SQL condition: the tender FAILED before its DCE archive was uploaded."""
+    return and_(
+        TenderRecord.status == TenderStatus.FAILED.value,
+        TenderRecord.last_status.in_([status.value for status in DOWNLOADABLE_LAST_STATUSES]),
+    )
+
+
+def interrupted(
+    statuses: Iterable[TenderStatus], before: datetime | None
+) -> ColumnElement[bool]:
+    """SQL condition: a killed run left the tender at one of `statuses`.
+
+    Only one run happens at a time, so a tender still in progress that was
+    last written before the current stage started was left by an earlier run.
+    With no stage start time (`before` is None), no tender is interrupted.
+    """
+    if before is None:
+        return false()
+    return and_(
+        TenderRecord.status.in_([status.value for status in statuses]),
+        TenderRecord.updated_at < before,
     )
 
 

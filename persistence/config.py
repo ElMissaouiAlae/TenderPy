@@ -28,6 +28,14 @@ class Settings:
         pool_timeout: Timeout in seconds for getting a connection from pool
         pool_recycle: Recycle connections after this many seconds
         connect_timeout: Seconds to wait for a new connection before giving up
+        source_base_url: Base URL of the source platform tenders are crawled from.
+        request_delay_seconds: Delay between requests to the source platform.
+        crawl_window_days: How many days of publication dates a crawl run
+            searches, ending today (Moroccan local date).
+        index_limit: Maximum number of tenders a pipeline run indexes, or
+            None for no limit.
+        run_time_budget_minutes: Minutes after which a pipeline run starts
+            no more indexing work.
     """
 
     database_url: str
@@ -40,13 +48,20 @@ class Settings:
     pool_timeout: int = 30
     pool_recycle: int = 3600
     connect_timeout: int = 5
+    source_base_url: str = "https://www.marchespublics.gov.ma"
+    request_delay_seconds: float = 1.5
+    crawl_window_days: int = 3
+    index_limit: int | None = None
+    run_time_budget_minutes: int = 360
 
     @classmethod
     def from_env(cls) -> Settings:
         """Load settings from environment variables.
 
         Loads environment variables from .env file if present.
-        Expects DB_URL to be set. S3_BUCKET_NAME and S3_REGION are
+        Expects DB_URL to be set. The pipeline settings (SOURCE_BASE_URL,
+        REQUEST_DELAY_SECONDS, CRAWL_WINDOW_DAYS, INDEX_LIMIT,
+        RUN_TIME_BUDGET_MINUTES) are optional and fall back to their defaults. S3_BUCKET_NAME and S3_REGION are
         read if present but not required here - they're only validated by
         require_s3(), called at the point S3 access is actually needed, so
         that callers who only need database settings aren't forced to
@@ -66,6 +81,8 @@ class Settings:
                 "DB_URL environment variable is required"
             )
 
+        index_limit = os.getenv("INDEX_LIMIT")
+
         return cls(
             database_url=database_url,
             s3_bucket_name=os.getenv("S3_BUCKET_NAME"),
@@ -77,6 +94,15 @@ class Settings:
             pool_timeout=int(os.getenv("DB_POOL_TIMEOUT", str(cls.pool_timeout))),
             pool_recycle=int(os.getenv("DB_POOL_RECYCLE", str(cls.pool_recycle))),
             connect_timeout=int(os.getenv("DB_CONNECT_TIMEOUT", str(cls.connect_timeout))),
+            source_base_url=os.getenv("SOURCE_BASE_URL", cls.source_base_url),
+            request_delay_seconds=float(
+                os.getenv("REQUEST_DELAY_SECONDS", str(cls.request_delay_seconds))
+            ),
+            crawl_window_days=int(os.getenv("CRAWL_WINDOW_DAYS", str(cls.crawl_window_days))),
+            index_limit=int(index_limit) if index_limit else None,
+            run_time_budget_minutes=int(
+                os.getenv("RUN_TIME_BUDGET_MINUTES", str(cls.run_time_budget_minutes))
+            ),
         )
 
     def require_s3(self) -> tuple[str, str]:

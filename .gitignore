@@ -45,7 +45,7 @@ htmlcov/
 # Environment variables
 .env
 
-# Lock files
-uv.lock
-
 .DS_Store
+
+# AWS CDK
+infra/cdk.out/

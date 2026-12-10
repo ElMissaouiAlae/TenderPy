@@ -13,12 +13,8 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# Configuration - UPDATE THIS WITH THE REAL WEBSITE BASE URL
-BASE_URL = "https://www.marchespublics.gov.ma"  # Example URL - update with actual URL
+# The source platform's base URL and the delay between requests come from
+# Settings (SOURCE_BASE_URL, REQUEST_DELAY_SECONDS).
 
 # Local directory where downloaded DCE archives are saved during integration tests
 DOWNLOAD_DIR = Path("integration_test_downloads")
-
-# Delay (seconds) between requests to avoid tripping the site's rate limiting
-# during bursts of sequential DCE downloads
-REQUEST_DELAY = 1.5
