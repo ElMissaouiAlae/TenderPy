@@ -75,11 +75,19 @@ This README is for contributors: it explains how the pieces fit together and how
 ### 1. Install dependencies
 
 ```bash
-uv sync                    # Python deps + dev tools (pytest, ruff, deepeval)
+uv sync                    # everything: app, pipeline extra, dev tools (pytest, ruff)
 cd ui && npm install && cd ..
 ```
 
-Without uv: `python -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt` (includes pytest and ruff, not deepeval).
+The Python dependencies come in two layers:
+
+| Install | What you get | Used by |
+| --- | --- | --- |
+| `uv sync --no-default-groups` | Base: FastAPI, SQLAlchemy, boto3, … | A deployed API (no torch, no Docling) |
+| `uv sync --no-default-groups --extra pipeline` | Base + Docling, sentence-transformers, CPU torch | The pipeline's Docker image |
+| `uv sync` | Base + pipeline extra + dev tools | Local development and tests |
+
+Without uv: `python -m venv .venv && source .venv/bin/activate && pip install -e ".[pipeline]" pytest ruff httpx`.
 
 ### 2. Configure the environment
 

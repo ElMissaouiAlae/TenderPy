@@ -30,9 +30,11 @@ ENV UV_COMPILE_BYTECODE=1 \
 WORKDIR /app
 
 # Runtime dependencies only: --no-default-groups leaves out `dev` and any
-# other dependency group. The project itself runs from /app, not installed.
+# other dependency group, and --extra pipeline adds Docling and
+# sentence-transformers (with CPU-only torch). The project itself runs from
+# /app, not installed.
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-default-groups --no-install-project
+RUN uv sync --locked --no-default-groups --extra pipeline --no-install-project
 
 # Models before the rest of the code, so a code change doesn't download them again.
 ARG EMBEDDING_MODEL=BAAI/bge-m3
