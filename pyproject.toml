@@ -15,11 +15,19 @@ dependencies = [
     "alembic>=1.12.0",
     "python-dotenv>=1.0.0",
     "boto3>=1.34.0",
-    "docling>=2.0.0",
-    "sentence-transformers>=3.0.0",
     "pgvector>=0.4.0",
     "fastapi>=0.146.0",
     "uvicorn[standard]>=0.54.0",
+]
+
+[project.optional-dependencies]
+# What the daily pipeline needs on top of the base dependencies: Docling to
+# chunk DCE archives and sentence-transformers to embed them (indexing/,
+# pipeline/, retrieval/). The API and UI never import these, so a deployed API
+# installs without them and skips several GB of torch.
+pipeline = [
+    "docling>=2.0.0",
+    "sentence-transformers>=3.0.0",
     # Pulled in by docling and sentence-transformers. Listed here only so that
     # [tool.uv.sources] can send them to PyTorch's CPU index on Linux.
     "torch>=2.14.1",
@@ -28,6 +36,9 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    # Tests cover indexing and the pipeline too, so local development gets
+    # the pipeline extra by default (plain `uv sync`).
+    "tenderpy[pipeline]",
     "httpx>=0.28.1",
     "pytest>=8.0.0",
     "ruff>=0.16.2",

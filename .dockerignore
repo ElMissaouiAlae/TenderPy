@@ -23,7 +23,6 @@ api/
 retrieval/
 alembic/
 alembic.ini
-requirements.txt
 *.md
 
 # Tests
