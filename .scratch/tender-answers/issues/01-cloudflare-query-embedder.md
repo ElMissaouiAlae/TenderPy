@@ -4,11 +4,11 @@
 
 **Blocked by:** none (needs a free Cloudflare account and API token from the operator to run the check).
 
-**Status:** ready-for-human
+**Status:** done
 
 - [x] Unit tests with a fake HTTP transport cover the request shape, response parsing, normalisation, `model_name`, and a clear error on non-200 responses and on running out of the free allowance.
 - [x] The vector check script embeds about 10 stored chunks through Cloudflare, using exactly the text that was embedded at indexing (contextualized text), and prints each cosine similarity with the stored vector.
-- [ ] The check has been run, and every similarity is ≥ 0.99. The result is recorded under `## Comments`. If it fails, stop and revisit ADR 0003 with the operator.
+- [x] The check has been run, and every similarity is ≥ 0.99. The result is recorded under `## Comments`. If it fails, stop and revisit ADR 0003 with the operator.
 - [x] `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` are in `.env.example` and the README env table.
 
 ## Comments
@@ -20,3 +20,18 @@ The live check has not been run: `.env` has no Cloudflare credentials. Cloudflar
     uv run python -m indexing.check_cloudflare_vectors --count 10
 
 with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` set in `.env`, records the output here, and ticks the remaining box. If any similarity is below 0.99, revisit ADR 0003.
+
+**2026-12-14, operator ran the check:** PASS. This also confirms the response shape (`result.data`).
+
+    chunk      453  cosine 1.00000  ok
+    chunk     1939  cosine 1.00000  ok
+    chunk     1206  cosine 1.00000  ok
+    chunk      442  cosine 1.00000  ok
+    chunk     1615  cosine 1.00000  ok
+    chunk      452  cosine 1.00000  ok
+    chunk     1315  cosine 1.00000  ok
+    chunk      199  cosine 1.00000  ok
+    chunk     1212  cosine 1.00000  ok
+    chunk     1219  cosine 1.00000  ok
+
+    10 chunks, lowest cosine 1.00000: PASS (threshold 0.99)
