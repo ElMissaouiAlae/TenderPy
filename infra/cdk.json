@@ -6,6 +6,8 @@
     "s3BucketName": "",
     "s3Region": "",
     "alertEmail": "",
+    "cloudflareAccountId": "",
+    "bedrockModelId": "",
     "pipelineScheduleEnabled": false,
     "pipelineSettings": {}
   }
