@@ -25,4 +25,6 @@ Decisions beyond the spec:
 
 Manual check: done with `BEDROCK_MODEL_ID=eu.anthropic.claude-haiku-4-5-20251001-v1:0` against tender d4q/1039341. "Quel est le montant du cautionnement provisoire ?" was answered in about 2 s: "89 800,00 DH … [1]", cited [1], 8 search hits. An off-topic query returned "Not found in this tender's DCE files", and an unknown tender returned 404. Haiku 5.5 (`eu.anthropic.claude-haiku-5-5`, which Bedrock accepts as an ID) was not tried: the local `tenderpy-eval` IAM user is denied it. The operator needs to grant model access before setting `BEDROCK_MODEL_ID` to it.
 
-The `searchable` cases are in `integration_tests/tender_lookup.py`. That script writes to the configured database, and it has not been run yet.
+The `searchable` cases are in `integration_tests/tender_lookup.py`.
+
+**2026-12-14, integration test run:** PASS against the configured database. `searchable` was true only for INDEXED and FAILED-EMBEDDING, the two tenders given chunks. It was false for UPLOADED, whose only DCE file was skipped, and for every tender without chunks. The test rows and chunks were removed afterwards (0 left).
