@@ -1,0 +1,15 @@
+# Build context for Dockerfile.api. Everything is left out except what the
+# API image copies, so editing the pipeline, the UI or the docs doesn't
+# change the API image (and give the service a new task definition).
+*
+!pyproject.toml
+!uv.lock
+!core/
+!persistence/
+!api/
+!downloader.py
+!Dockerfile.api
+
+**/__pycache__
+**/*.py[cod]
+!Dockerfile.api.dockerignore

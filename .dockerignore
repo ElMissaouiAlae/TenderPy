@@ -14,6 +14,8 @@ venv
 
 # Not part of the pipeline (kept out so that editing them doesn't change the
 # image, which would give the deployed task a new revision)
+Dockerfile.api
+Dockerfile.api.dockerignore
 ui/
 docs/
 evals/

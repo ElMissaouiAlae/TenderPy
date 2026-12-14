@@ -1,8 +1,11 @@
-# Daily pipeline on AWS
+# TenderPy on AWS
 
-AWS CDK (Python) for the daily pipeline: one Fargate task that runs `python -m pipeline` every day at 02:00 Africa/Casablanca, with logs in CloudWatch for 30 days and an email when a run crashes. See `.scratch/daily-pipeline/spec.md` and `docs/adr/0002-scheduled-pipeline-on-fargate.md`.
+AWS CDK (Python) for two stacks, deployed separately:
 
-`cdk deploy` builds the image from the root `Dockerfile` and pushes it to ECR, so Docker must be running. The image is built for x86_64.
+- **`TenderPyPipeline`**: the daily pipeline. One Fargate task that runs `python -m pipeline` every day at 02:00 Africa/Casablanca, with logs in CloudWatch for 30 days and an email when a run crashes. See `.scratch/daily-pipeline/spec.md` and `docs/adr/0002-scheduled-pipeline-on-fargate.md`.
+- **`TenderPyWeb`**: the dashboard. The API on Fargate behind a load balancer, the UI in S3, both behind one CloudFront URL. See [The dashboard](#the-dashboard-tenderpyweb) below.
+
+`cdk deploy` builds each stack's image (the root `Dockerfile` for the pipeline, `Dockerfile.api` for the API) and pushes it to ECR, so Docker must be running. Images are built for x86_64.
 
 ## Prerequisites
 
@@ -10,7 +13,7 @@ AWS CDK (Python) for the daily pipeline: one Fargate task that runs `python -m p
 - Node.js, for the CDK CLI. The commands below use `npx aws-cdk@2`. If you've installed it globally, `cdk` works too.
 - `uv`. The CDK app runs with `uv run --group infra`, which installs `aws-cdk-lib` and `constructs` the first time.
 
-## 1. Create the database secret (once, by hand)
+## 1. Create the database secrets (once, by hand)
 
 The `DB_URL` value never appears in code or in CloudFormation. Store the plain connection string as the secret's value:
 
@@ -22,26 +25,41 @@ aws secretsmanager create-secret \
 
 To change it later, run `aws secretsmanager put-secret-value`. The next run picks up the new value.
 
+The dashboard's API gets its own secret, holding a database user that can only read (`SELECT` on the tables, nothing else). Never reuse the pipeline's, which can write:
+
+```sh
+aws secretsmanager create-secret \
+  --name tenderpy/api-db-url \
+  --secret-string 'postgresql://READ_ONLY_USER:PASSWORD@HOST:PORT/DB?sslmode=require'
+```
+
+After changing it, restart the API so it reads the new value: `aws ecs update-service --cluster <ApiClusterName> --service <ApiServiceName> --force-new-deployment`.
+
 ## 2. Set the context values
 
 Set these in the `context` block of `infra/cdk.json`, or pass each one as `-c key=value`:
 
 | Key | What |
 |---|---|
-| `dbUrlSecretName` | Name of the secret from step 1, e.g. `tenderpy/db-url` |
-| `s3BucketName` | The DCE archive bucket. The task can read and write this bucket only |
+| `dbUrlSecretName` | Name of the pipeline's secret from step 1, e.g. `tenderpy/db-url` |
+| `apiDbUrlSecretName` | Name of the API's read-only secret from step 1, e.g. `tenderpy/api-db-url` |
+| `s3BucketName` | The DCE archive bucket. The pipeline can read and write this bucket only; the API can only read it |
 | `s3Region` | The bucket's region |
 | `alertEmail` | Address that gets an email when a run crashes |
-| `pipelineSettings` | Optional. Extra environment variables for the task, e.g. `{"INDEX_LIMIT": "50", "RUN_TIME_BUDGET_MINUTES": "300"}`. Any `Settings` variable except `DB_URL`. With `-c`, pass it as JSON text: `-c pipelineSettings='{"INDEX_LIMIT": "50"}'` |
+| `pipelineSettings` | Optional, pipeline only. Extra environment variables for the task, e.g. `{"INDEX_LIMIT": "50", "RUN_TIME_BUDGET_MINUTES": "300"}`. Any `Settings` variable except `DB_URL`. With `-c`, pass it as JSON text: `-c pipelineSettings='{"INDEX_LIMIT": "50"}'` |
 
 ## 3. Bootstrap and deploy
 
 From `infra/`:
 
 ```sh
-npx aws-cdk@2 bootstrap   # once per account and region
-npx aws-cdk@2 deploy
+npx aws-cdk@2 bootstrap                  # once per account and region
+npx aws-cdk@2 deploy TenderPyPipeline
 ```
+
+Always name the stack: `deploy` on its own refuses to pick one now that there are two.
+
+Every stack in the app is synthesized on each deploy, so all the context values above must be set even when you deploy only one of them.
 
 The first deploy looks up the default VPC and caches it in `cdk.context.json`. Commit that file so later synths give the same result.
 
@@ -68,6 +86,39 @@ Follow the logs with `aws logs tail <LogGroupName> --follow`.
 An email goes out when a task of this task definition stops with a non-zero exit code (a whole stage crashed), or fails to start (for example, the image or the secret can't be read). Tenders that fail one by one don't send email: they show up in the summary line at the end of the run's log.
 
 If a run can't be started at all (Scheduler's `RunTask` call itself fails), Scheduler retries it for up to an hour and then gives up, so a late start never overlaps the next night's run. That case sends **no** email, because no task ever stops. If the logs show no run for a night, check the schedule's metrics in CloudWatch (`AWS/Scheduler`, `TargetErrorCount`).
+
+## The dashboard (`TenderPyWeb`)
+
+```
+browser ── CloudFront ──┬── /*      ──► S3 bucket (the built UI)
+                        └── /api/*  ──► load balancer ──► Fargate (python -m api)
+```
+
+- **One URL.** The UI calls the API under `/api` (as the Vite dev server does locally). A CloudFront Function strips that prefix before the request reaches the API, so there is no CORS. Another sends client-side routes (`/tenders/42`) to `index.html`.
+- **API:** one 0.25 vCPU / 512 MB Fargate task from `Dockerfile.api`, with base dependencies only (no torch or Docling). It reads `DB_URL` from the read-only secret and can only *read* the DCE archive bucket. A deploy starts the new task before stopping the old one, and rolls back if the new one never becomes healthy.
+- **Load balancer:** accepts requests only from CloudFront's addresses (the AWS-managed `com.amazonaws.global.cloudfront.origin-facing` prefix list). Its health check calls `/health` and accepts 200 or 503: `/health` answers 503 while the database is unreachable, and replacing a working API wouldn't fix that.
+- **UI:** `cdk deploy` builds it (`npm ci && npm run build` in `ui/`, with your npm, or in a Node container if npm isn't installed), uploads it to a private bucket that only CloudFront can read, and clears CloudFront's cache.
+- **No login.** Anyone with the URL can browse tenders and download DCE archives.
+- **Cost:** roughly $25–30 a month, mostly the load balancer and the task. CloudFront and S3 are a few cents at this traffic.
+
+### Deploy
+
+After steps 1 and 2 above, from `infra/`:
+
+```sh
+npx aws-cdk@2 deploy TenderPyWeb
+```
+
+The first deploy takes 10–15 minutes, mostly CloudFront. It prints `WebUrl`, the dashboard's address. `WebUrl/api/health` should answer `{"database":"ok"}`.
+
+The first deploy also looks up CloudFront's prefix list and caches it in `cdk.context.json`. Commit that file.
+
+To ship a new version of the API or the UI, deploy `TenderPyWeb` again from an up-to-date `master`. Deploying it never changes the pipeline stack, and the other way round.
+
+### When something's wrong
+
+- `WebUrl/api/health` answers `{"database":"unreachable", ...}`: the API is up but can't reach the database. Check the secret's value and that the database accepts connections from the task's public IP.
+- `WebUrl/api/...` answers 502 or 504: the load balancer has no healthy task. Look at the service's events in the ECS console and at the logs: `aws logs tail <ApiLogGroupName> --follow`.
 
 ## Tests
 
