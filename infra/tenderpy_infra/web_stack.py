@@ -48,7 +48,7 @@ CLOUDFRONT_ORIGIN_FACING = "com.amazonaws.global.cloudfront.origin-facing"
 API_PORT = 8000
 
 # Prefixes of Bedrock's cross-region inference profile ids, e.g.
-# "us.anthropic.claude-haiku-5-5"; a model id has none ("anthropic.claude-...").
+# "us.anthropic.claude-haiku-4-5-20251001-v1:0"; a model id has none ("anthropic.claude-...").
 INFERENCE_PROFILE_PREFIXES = ("us.", "us-gov.", "eu.", "apac.", "ca.", "jp.", "au.", "global.")
 
 # Created by hand once (see infra/README.md); the token never appears in code.

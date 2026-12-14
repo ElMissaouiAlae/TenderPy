@@ -43,7 +43,7 @@ GRANT SELECT ON chunks, dce_files TO <read-only user>;
 
 ## 1b. Set up answering (once, by hand)
 
-The dashboard's query box embeds queries with Cloudflare Workers AI (ADR 0003) and writes answers with Claude Haiku 5.5 on Amazon Bedrock. `python -m api` refuses to start without both, so do this before deploying `TenderPyWeb`.
+The dashboard's query box embeds queries with Cloudflare Workers AI (ADR 0003) and writes answers with Claude Haiku 4.5 on Amazon Bedrock. `python -m api` refuses to start without both, so do this before deploying `TenderPyWeb`.
 
 **Cloudflare token.** In the Cloudflare dashboard, create an API token from the *Workers AI* template (the same kind as `CLOUDFLARE_API_TOKEN` in a local `.env`), then store it as plain text. The secret's name is fixed:
 
@@ -53,7 +53,7 @@ aws secretsmanager create-secret \
   --secret-string 'CLOUDFLARE_API_TOKEN_VALUE'
 ```
 
-**Bedrock model access.** In the Bedrock console, in the stack's region, open *Model access* and enable Anthropic's Claude Haiku 5.5. The API calls Bedrock in the stack's own region with its task role, so there's no key to store. Set `bedrockModelId` (step 2) to the model ID, or to a cross-region inference profile ID such as `us.anthropic.claude-haiku-5-5` when the model is only offered through one. The task role can invoke that model or profile and nothing else.
+**Bedrock model access.** In the Bedrock console, in the stack's region, check that Anthropic's Claude Haiku 4.5 is enabled under *Model access*. The API calls Bedrock in the stack's own region with its task role, so there's no key to store. Haiku 4.5 is called through a cross-region inference profile whose prefix matches the stack's region: set `bedrockModelId` (step 2) to `us.anthropic.claude-haiku-4-5-20251001-v1:0` for a US region, `eu.anthropic.claude-haiku-4-5-20251001-v1:0` for an EU one. Any model that accepts a system prompt in Bedrock's Converse API works the same way. The task role can invoke that model or profile and nothing else.
 
 **Budget alert.** Answers are paid per token on the AWS bill. The API caps them at 200 queries a day, but set an alert anyway, e.g. $10 a month:
 
@@ -77,7 +77,7 @@ Set these in the `context` block of `infra/cdk.json`, or pass each one as `-c ke
 | `s3Region` | The bucket's region |
 | `alertEmail` | Address that gets an email when a run crashes |
 | `cloudflareAccountId` | Web only. The Cloudflare account that embeds queries (Workers AI). Not a secret: the token is (step 1b) |
-| `bedrockModelId` | Web only. The Bedrock model or inference profile that writes answers, e.g. `us.anthropic.claude-haiku-5-5` (step 1b) |
+| `bedrockModelId` | Web only. The Bedrock model or inference profile that writes answers, e.g. `us.anthropic.claude-haiku-4-5-20251001-v1:0` (step 1b) |
 | `pipelineScheduleEnabled` | Pipeline only. `true` to run the pipeline every night, `false` to deploy the schedule paused. Required, so the state is always explicit. `cdk.json` sets it to `false`: see [Pausing and resuming the daily pipeline](#pausing-and-resuming-the-daily-pipeline) |
 | `pipelineSettings` | Optional, pipeline only. Extra environment variables for the task, e.g. `{"INDEX_LIMIT": "50", "RUN_TIME_BUDGET_MINUTES": "300"}`. Any `Settings` variable except `DB_URL`. With `-c`, pass it as JSON text: `-c pipelineSettings='{"INDEX_LIMIT": "50"}'` |
 
@@ -162,7 +162,7 @@ To ship a new version of the API or the UI, deploy `TenderPyWeb` again from an u
 ### When something's wrong
 
 - `WebUrl/api/health` answers `{"database":"unreachable", ...}`: the API is up but can't reach the database. Check the secret's value and that the database accepts connections from the task's public IP.
-- The query box says "Search is unavailable right now": Cloudflare or Bedrock failed. The API logs say which (`Answering failed: ...`). Check the Cloudflare token, and that Haiku 5.5 access is enabled in Bedrock.
+- The query box says "Search is unavailable right now": Cloudflare or Bedrock failed. The API logs say which (`Answering failed: ...`). Check the Cloudflare token, and that Haiku 4.5 access is enabled in Bedrock.
 - `WebUrl/api/...` answers 502 or 504: the load balancer has no healthy task. Look at the service's events in the ECS console and at the logs: `aws logs tail <ApiLogGroupName> --follow`.
 
 ## Tests

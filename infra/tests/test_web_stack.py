@@ -17,7 +17,7 @@ CONTEXT = {
     "s3BucketName": "tenderpy-dce-archives",
     "s3Region": "us-east-1",
     "cloudflareAccountId": "cf-account-123",
-    "bedrockModelId": "us.anthropic.claude-haiku-5-5",
+    "bedrockModelId": "us.anthropic.claude-haiku-4-5-20251001-v1:0",
     # Don't build the UI while synthesizing in tests: no npm or Docker run.
     "aws:cdk:bundling-stacks": [],
 }
@@ -122,7 +122,7 @@ def test_api_gets_its_settings_and_no_secret_in_plain_text(template):
         "S3_BUCKET_NAME": "tenderpy-dce-archives",
         "S3_REGION": "us-east-1",
         "CLOUDFLARE_ACCOUNT_ID": "cf-account-123",
-        "BEDROCK_MODEL_ID": "us.anthropic.claude-haiku-5-5",
+        "BEDROCK_MODEL_ID": "us.anthropic.claude-haiku-4-5-20251001-v1:0",
         # Bedrock is called in the stack's own region.
         "AWS_BEDROCK_REGION": "us-east-1",
     }
@@ -176,16 +176,16 @@ def test_api_can_invoke_only_the_configured_inference_profile_and_its_model(temp
     # A cross-region inference profile routes to the model in several regions,
     # so the model is allowed in any region; no other model or profile is.
     assert _bedrock_resources(template) == {
-        "arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-haiku-5-5",
-        "arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-5-5",
+        "arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0",
+        "arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0",
     }
 
 
 def test_api_can_invoke_only_the_configured_model_in_its_region(tmp_path):
-    app = _app(tmp_path, bedrockModelId="anthropic.claude-haiku-5-5")
+    app = _app(tmp_path, bedrockModelId="anthropic.claude-haiku-4-5-20251001-v1:0")
     template = Template.from_stack(_stack(app))
     assert _bedrock_resources(template) == {
-        "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-haiku-5-5",
+        "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0",
     }
 
 
