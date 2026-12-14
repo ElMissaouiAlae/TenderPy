@@ -7,6 +7,11 @@
 !core/
 !persistence/
 !api/
+!indexing/__init__.py
+!indexing/embedder.py
+!indexing/models.py
+!indexing/vector_store.py
+!retrieval/
 !downloader.py
 !Dockerfile.api
 

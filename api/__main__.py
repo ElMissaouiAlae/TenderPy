@@ -8,14 +8,19 @@ from __future__ import annotations
 import argparse
 import logging
 
+import boto3
 import uvicorn
 
 from api.app import create_app
+from indexing.embedder import CloudflareEmbedder
+from indexing.vector_store import PgVectorStore
 from persistence import Database, Settings
 from persistence.database_probe import PostgresDatabaseProbe
 from persistence.file_storage import S3DocumentStorage
 from persistence.insights import PostgresInsights
 from persistence.tender_lookup import PostgresTenderLookup
+from retrieval.generator import BedrockGenerator
+from retrieval.retriever import Retriever
 
 logger = logging.getLogger("api")
 
@@ -28,6 +33,11 @@ def main() -> None:
     logging.basicConfig(format="%(levelname)s:     %(message)s")
 
     settings = Settings.from_env()
+    account_id, api_token = settings.require_cloudflare()
+    model_id, region = settings.require_bedrock()
+    bedrock = boto3.Session(profile_name=settings.bedrock_profile, region_name=region).client(
+        "bedrock-runtime"
+    )
     database = Database(settings)
     try:
         database_probe = PostgresDatabaseProbe(database)
@@ -42,6 +52,11 @@ def main() -> None:
             insights=PostgresInsights(database),
             document_storage=S3DocumentStorage(settings),
             database_probe=database_probe,
+            retriever=Retriever(
+                CloudflareEmbedder(account_id, api_token, dimension=settings.embedding_dim),
+                PgVectorStore(database),
+            ),
+            generator=BedrockGenerator(bedrock, model_id),
         )
         uvicorn.run(app, host=args.host, port=args.port)
     finally:

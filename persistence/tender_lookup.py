@@ -6,11 +6,17 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Protocol
 
-from sqlalchemy import false, func, select
+from sqlalchemy import exists, false, func, select
 
 from persistence.database import Database
 from persistence.exceptions import RepositoryError
-from persistence.models import TenderRecord, closing_soon, has_dce_archive
+from persistence.models import (
+    ChunkRecord,
+    DceFileRecord,
+    TenderRecord,
+    closing_soon,
+    has_dce_archive,
+)
 
 
 def _select_with_dce_archive_flag():
@@ -63,6 +69,8 @@ class TenderDetail:
         publication_date: Calendar day the tender was published.
         deadline: When bid submissions close (timezone-aware).
         has_dce_archive: Whether the tender's DCE archive is in document storage.
+        searchable: Whether the tender has at least one chunk, whatever its
+            status, so queries about it can be answered.
     """
 
     id: int
@@ -77,6 +85,7 @@ class TenderDetail:
     publication_date: date | None
     deadline: datetime | None
     has_dce_archive: bool
+    searchable: bool
 
 
 class TenderLookup(Protocol):
@@ -180,7 +189,19 @@ class PostgresTenderLookup:
         """
         try:
             with self._database.session() as session:
-                stmt = _select_with_dce_archive_flag().where(TenderRecord.id == id)
+                has_chunks = (
+                    exists()
+                    .where(
+                        DceFileRecord.tender_record_id == TenderRecord.id,
+                        ChunkRecord.dce_file_id == DceFileRecord.id,
+                    )
+                    .label("searchable")
+                )
+                stmt = (
+                    _select_with_dce_archive_flag()
+                    .add_columns(has_chunks)
+                    .where(TenderRecord.id == id)
+                )
                 row = session.execute(stmt).one_or_none()
                 if row is None:
                     return None
@@ -198,6 +219,7 @@ class PostgresTenderLookup:
                     publication_date=record.publication_date,
                     deadline=record.deadline,
                     has_dce_archive=row.has_dce_archive,
+                    searchable=row.searchable,
                 )
         except Exception as exc:
             raise RepositoryError(f"Failed to get tender {id}: {exc}") from exc

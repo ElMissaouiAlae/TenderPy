@@ -107,7 +107,9 @@ Then fill in `.env`:
 | `EMBEDDING_MODEL`, `EMBEDDING_DIM` | indexing, retrieval | Keep `BAAI/bge-m3` / `1024`: they must match the stored vectors |
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | API answers | A free Cloudflare account and an API token with Workers AI access. The API embeds queries with Cloudflare's hosted bge-m3 (ADR 0003) |
 | `DB_POOL_*`, `DB_CONNECT_TIMEOUT` | optional | Connection pool tuning |
-| `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `AWS_BEDROCK_*` | retrieval eval only | Not needed to run the app |
+| `BEDROCK_MODEL_ID`, `AWS_BEDROCK_REGION` | API answers | The Claude Haiku 5.5 model ID on Amazon Bedrock (it may need to be a cross-region inference profile) and the region to call it in. Your AWS credentials need Bedrock model access |
+| `AWS_BEDROCK_PROFILE` | API answers, optional | A local AWS profile for Bedrock; unset, the standard AWS chain is used (the task role in AWS) |
+| `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `AWS_BEDROCK_MODEL_NAME` | retrieval eval only | Not needed to run the app |
 
 AWS credentials are read from the standard AWS chain. Set `AWS_PROFILE` to the profile you were given:
 

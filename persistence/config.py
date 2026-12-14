@@ -28,6 +28,13 @@ class Settings:
             require_cloudflare() at the point of use.
         cloudflare_api_token: API token for that account's Workers AI, or
             None if not configured. Same caveat as cloudflare_account_id.
+        bedrock_model_id: Bedrock model ID or inference profile the API
+            generates answers with (BEDROCK_MODEL_ID), or None if not
+            configured. Validated by require_bedrock() at the point of use.
+        bedrock_region: AWS region Bedrock is called in (AWS_BEDROCK_REGION),
+            or None if not configured. Same caveat as bedrock_model_id.
+        bedrock_profile: Local AWS profile for Bedrock (AWS_BEDROCK_PROFILE),
+            or None to use the default credential chain (the task role in AWS).
         pool_size: Connection pool size
         max_overflow: Maximum overflow connections beyond pool_size
         pool_timeout: Timeout in seconds for getting a connection from pool
@@ -50,6 +57,9 @@ class Settings:
     embedding_dim: int = 1024
     cloudflare_account_id: str | None = None
     cloudflare_api_token: str | None = None
+    bedrock_model_id: str | None = None
+    bedrock_region: str | None = None
+    bedrock_profile: str | None = None
     pool_size: int = 5
     max_overflow: int = 10
     pool_timeout: int = 30
@@ -73,7 +83,8 @@ class Settings:
         require_s3(), called at the point S3 access is actually needed, so
         that callers who only need database settings aren't forced to
         configure S3. CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN work the
-        same way, validated by require_cloudflare().
+        same way, validated by require_cloudflare(), and so do
+        BEDROCK_MODEL_ID and AWS_BEDROCK_REGION, validated by require_bedrock().
 
         Returns:
             Settings instance configured from environment.
@@ -99,6 +110,9 @@ class Settings:
             embedding_dim=int(os.getenv("EMBEDDING_DIM", str(cls.embedding_dim))),
             cloudflare_account_id=os.getenv("CLOUDFLARE_ACCOUNT_ID"),
             cloudflare_api_token=os.getenv("CLOUDFLARE_API_TOKEN"),
+            bedrock_model_id=os.getenv("BEDROCK_MODEL_ID"),
+            bedrock_region=os.getenv("AWS_BEDROCK_REGION"),
+            bedrock_profile=os.getenv("AWS_BEDROCK_PROFILE") or None,
             pool_size=int(os.getenv("DB_POOL_SIZE", str(cls.pool_size))),
             max_overflow=int(os.getenv("DB_MAX_OVERFLOW", str(cls.max_overflow))),
             pool_timeout=int(os.getenv("DB_POOL_TIMEOUT", str(cls.pool_timeout))),
@@ -157,3 +171,18 @@ class Settings:
                 "CLOUDFLARE_API_TOKEN environment variable is required"
             )
         return self.cloudflare_account_id, self.cloudflare_api_token
+
+    def require_bedrock(self) -> tuple[str, str]:
+        """Validate that the Bedrock settings the API answers with are present.
+
+        Returns:
+            A (model_id, region) tuple.
+
+        Raises:
+            ConfigurationError: if bedrock_model_id or bedrock_region is missing.
+        """
+        if not self.bedrock_model_id:
+            raise ConfigurationError("BEDROCK_MODEL_ID environment variable is required")
+        if not self.bedrock_region:
+            raise ConfigurationError("AWS_BEDROCK_REGION environment variable is required")
+        return self.bedrock_model_id, self.bedrock_region

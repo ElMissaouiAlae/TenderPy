@@ -310,8 +310,13 @@ def test_api_image_builds_from_dockerfile_api_with_the_api_code_in_its_context(s
 def test_api_image_context_leaves_out_secrets_and_the_pipeline(synthesized):
     _, outdir = synthesized
     image_context = _staged_api_image(outdir)
-    for left_out in (".env", "ui", "infra", "indexing", "pipeline", "tests"):
+    for left_out in (".env", "ui", "infra", "pipeline", "tests"):
         assert not (image_context / left_out).exists(), left_out
+    # The answers endpoint needs the light indexing modules, never the chunker.
+    for left_out in ("chunker.py", "extractor.py", "pipeline.py", "__main__.py"):
+        assert not (image_context / "indexing" / left_out).exists(), left_out
+    assert (image_context / "indexing" / "embedder.py").exists()
+    assert (image_context / "retrieval" / "generator.py").exists()
 
 
 def test_missing_api_secret_name_is_reported(tmp_path):

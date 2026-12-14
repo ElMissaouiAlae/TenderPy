@@ -156,3 +156,32 @@ def test_require_cloudflare_names_the_missing_variable(account_id, api_token, mi
 
     with pytest.raises(ConfigurationError, match=missing):
         settings.require_cloudflare()
+
+
+def test_from_env_reads_bedrock_settings_when_present(monkeypatch):
+    monkeypatch.setattr("persistence.config.load_dotenv", lambda: None)
+    monkeypatch.setenv("DB_URL", "postgresql://user:pass@localhost/db")
+    monkeypatch.setenv("BEDROCK_MODEL_ID", "eu.anthropic.claude-haiku-5-5")
+    monkeypatch.setenv("AWS_BEDROCK_REGION", "eu-west-3")
+    monkeypatch.setenv("AWS_BEDROCK_PROFILE", "bedrock")
+
+    settings = Settings.from_env()
+
+    assert settings.require_bedrock() == ("eu.anthropic.claude-haiku-5-5", "eu-west-3")
+    assert settings.bedrock_profile == "bedrock"
+
+
+@pytest.mark.parametrize(
+    ("model_id", "region", "missing"),
+    [
+        (None, "eu-west-3", "BEDROCK_MODEL_ID"),
+        ("eu.anthropic.claude-haiku-5-5", None, "AWS_BEDROCK_REGION"),
+    ],
+)
+def test_require_bedrock_names_the_missing_variable(model_id, region, missing):
+    settings = Settings(
+        database_url="postgresql://unused", bedrock_model_id=model_id, bedrock_region=region
+    )
+
+    with pytest.raises(ConfigurationError, match=missing):
+        settings.require_bedrock()

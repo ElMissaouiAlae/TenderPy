@@ -1,8 +1,12 @@
 # The dashboard API image: serves `python -m api` on port 8000.
 #
 # Base dependencies only (no `pipeline` extra), so no torch, Docling or
-# sentence-transformers: the image stays small. DB_URL, S3_BUCKET_NAME and
-# S3_REGION come from the environment; S3 credentials from the task role.
+# sentence-transformers: the image stays small. For the answers endpoint it
+# copies retrieval/ and the three light indexing modules it imports, never the
+# chunker or extractor (tests/test_api_dependencies.py checks no pipeline
+# package is loaded).
+# DB_URL, S3_BUCKET_NAME, S3_REGION, the Cloudflare and the Bedrock settings
+# come from the environment; S3 and Bedrock credentials from the task role.
 #
 # Build:  docker build -f Dockerfile.api -t tenderpy-api .
 # Run:    docker run --env-file .env -p 8000:8000 tenderpy-api
@@ -38,6 +42,8 @@ RUN uv sync --locked --no-default-groups --no-install-project
 COPY core core
 COPY persistence persistence
 COPY api api
+COPY indexing/__init__.py indexing/embedder.py indexing/models.py indexing/vector_store.py indexing/
+COPY retrieval retrieval
 COPY downloader.py .
 
 RUN useradd --create-home app

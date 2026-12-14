@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from datetime import UTC, date, datetime
-from typing import Annotated
+from typing import Annotated, Protocol
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
+from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, StringConstraints
 
-from core.dates import in_moroccan_time
+from core.dates import MOROCCO, in_moroccan_time
+from core.models import Tender
 from downloader import dce_archive_name
+from indexing.embedder import EmbeddingError
+from indexing.models import SearchHit
 from persistence.database_probe import DatabaseProbe
-from persistence.exceptions import DocumentNotFoundError
+from persistence.exceptions import (
+    DocumentNotFoundError,
+    RecordNotFoundError,
+    RepositoryError,
+)
 from persistence.file_storage import DocumentStorage
 from persistence.insights import (
     Insights,
@@ -23,11 +31,20 @@ from persistence.insights import (
     TopDimension,
 )
 from persistence.tender_lookup import TenderDetail, TenderLookup
+from retrieval.generator import GenerationError, Generator
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_LIST_LIMIT = 50
 MAX_LIST_LIMIT = 200
 DEFAULT_TOP_LIMIT = 10
 MAX_TOP_LIMIT = 50
+# How many search hits an answer is generated from.
+ANSWER_SEARCH_HITS = 8
+MAX_QUERY_LENGTH = 500
+# Queries answered per day (Moroccan local date) across all users, protecting
+# the Cloudflare and Bedrock quotas.
+DAILY_QUERY_CAP = 200
 
 # Gives the current time (timezone-aware). Injected so tests can fix "now".
 Clock = Callable[[], datetime]
@@ -36,6 +53,62 @@ Clock = Callable[[], datetime]
 def system_clock() -> datetime:
     """The current time, in UTC."""
     return datetime.now(UTC)
+
+
+class SearchHitRetriever(Protocol):
+    """Finds a query's search hits; retrieval.retriever.Retriever in production."""
+
+    def retrieve(
+        self, query: str, top_k: int = 5, tender: Tender | None = None
+    ) -> list[SearchHit]:
+        """Return the top_k search hits for query, nearest first.
+
+        Args:
+            query: Free-text query.
+            top_k: Maximum number of search hits.
+            tender: When given, only this tender's chunks are searched.
+
+        Returns:
+            Search hits ordered nearest first.
+
+        Raises:
+            RecordNotFoundError: if tender is given and does not exist.
+            EmbeddingError: if the query cannot be embedded.
+            RepositoryError: if the search fails.
+        """
+        ...
+
+
+class DailyQueryCap:
+    """Counts queries per Moroccan local date, in this process only.
+
+    Enough because the API runs as a single task; a restart resets the count.
+    """
+
+    def __init__(self, limit: int) -> None:
+        self._limit = limit
+        self._day: date | None = None
+        self._count = 0
+
+    def take(self, now: datetime) -> bool:
+        """Count one query, unless the day's cap is already reached.
+
+        Every query that gets past validation counts, answered or not: its
+        embedding is paid for either way.
+
+        Args:
+            now: The current time; the day is its Moroccan local date.
+
+        Returns:
+            True if the query may run, False if the cap is reached.
+        """
+        day = now.astimezone(MOROCCO).date()
+        if day != self._day:
+            self._day, self._count = day, 0
+        if self._count >= self._limit:
+            return False
+        self._count += 1
+        return True
 
 
 # A deadline is sent as ISO 8601 with Morocco's offset, whatever timezone the
@@ -73,6 +146,37 @@ class TenderDetailResponse(BaseModel):
     publication_date: date | None
     deadline: Deadline
     has_dce_archive: bool
+    searchable: bool
+
+
+QueryText = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_QUERY_LENGTH)
+]
+
+
+class AnswerRequest(BaseModel):
+    """A query about one tender. Blank or over 500 characters is rejected with 422."""
+
+    query: QueryText
+
+
+class SearchHitResponse(BaseModel):
+    """A search hit an answer was generated from; rank n is cited as [n]."""
+
+    rank: int
+    similarity: float
+    dce_file_path: str
+    page_numbers: list[int]
+    headings: list[str]
+    text: str
+
+
+class AnswerResponse(BaseModel):
+    """An answer, the ranks of the search hits it cites, and all its search hits."""
+
+    answer: str
+    cited: list[int]
+    search_hits: list[SearchHitResponse]
 
 
 class ClosingSoonTenderResponse(BaseModel):
@@ -185,6 +289,8 @@ def create_app(
     insights: Insights,
     document_storage: DocumentStorage,
     database_probe: DatabaseProbe,
+    retriever: SearchHitRetriever,
+    generator: Generator,
     clock: Clock = system_clock,
 ) -> FastAPI:
     """Build the API from its collaborators.
@@ -194,12 +300,15 @@ def create_app(
         insights: Read-only aggregate answers for the Insights page.
         document_storage: Storage the tenders' DCE archives are loaded from.
         database_probe: Reports whether the database answers, for /health.
+        retriever: Finds a query's search hits within one tender.
+        generator: Writes an answer from search hits.
         clock: Gives "now" for deadline-based results.
 
     Returns:
         The FastAPI application.
     """
     app = FastAPI(title="TenderPy")
+    daily_query_cap = DailyQueryCap(DAILY_QUERY_CAP)
 
     def require_tender(id: int) -> TenderDetail:
         """Return a tender, or respond 404."""
@@ -300,6 +409,45 @@ def create_app(
             content=archive,
             media_type="application/zip",
             headers={"Content-Disposition": f'attachment; filename="{archive_name}"'},
+        )
+
+    @app.post(
+        "/tenders/{organization_acronym}/{tender_id}/answers", response_model=AnswerResponse
+    )
+    def answer(organization_acronym: str, tender_id: str, request: AnswerRequest) -> AnswerResponse:
+        """Answer a query from one tender's DCE files, citing its search hits.
+
+        Nothing about the query or the answer is stored.
+        """
+        if not daily_query_cap.take(clock()):
+            raise HTTPException(
+                status_code=429, detail="The daily query limit is reached. Try again tomorrow."
+            )
+        tender = Tender(tender_id=tender_id, organization_acronym=organization_acronym)
+        try:
+            search_hits = retriever.retrieve(request.query, top_k=ANSWER_SEARCH_HITS, tender=tender)
+            generated = generator.generate(request.query, search_hits)
+        except RecordNotFoundError as error:
+            raise HTTPException(status_code=404, detail="Tender not found") from error
+        except (EmbeddingError, RepositoryError, GenerationError) as error:
+            logger.warning("Answering failed: %s", error)
+            raise HTTPException(
+                status_code=503, detail="Search is unavailable right now. Try again later."
+            ) from error
+        return AnswerResponse(
+            answer=generated.text,
+            cited=list(generated.cited),
+            search_hits=[
+                SearchHitResponse(
+                    rank=rank,
+                    similarity=1 - hit.distance,
+                    dce_file_path=hit.dce_file_path,
+                    page_numbers=list(hit.page_numbers),
+                    headings=list(hit.headings),
+                    text=hit.text,
+                )
+                for rank, hit in enumerate(search_hits, start=1)
+            ],
         )
 
     return app
