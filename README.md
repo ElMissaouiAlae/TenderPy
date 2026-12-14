@@ -37,7 +37,7 @@ This README is for contributors: it explains how the pieces fit together and how
                       ui (React + Vite)
 ```
 
-1. **Crawl run**: discovers tenders published on the source platform in the last 3 days, records each one as a `TenderRecord`, and fetches every new tender's DCE archive into S3 (status `UPLOADED`). Tenders found again are updated, not duplicated. Crawl runs are triggered by the scheduled daily pipeline, which is in progress; there is no standalone command for it yet.
+1. **Crawl run**: discovers tenders published on the source platform in the last 3 days, records each one as a `TenderRecord`, and fetches every new tender's DCE archive into S3 (status `UPLOADED`). Tenders found again are updated, not duplicated. The daily pipeline (`python -m pipeline`) runs a crawl run and then indexing; on AWS it runs every night on Fargate.
 2. **Indexing**: takes `UPLOADED` tenders, extracts and chunks their DCE archives with Docling, embeds the chunks with `BAAI/bge-m3` and stores them in Postgres with pgvector. A tender that fails the same stage three times is *abandoned*: it stays `FAILED` and is no longer retried automatically.
 3. **API**: a FastAPI app serving tenders, tender details, DCE archive downloads, Insights figures and a health check.
 4. **UI**: a React single-page app. In development, Vite proxies `/api/*` to the API, so no CORS setup is needed.
@@ -53,8 +53,11 @@ This README is for contributors: it explains how the pieces fit together and how
 | `alembic/` | Database migrations |
 | `indexing/` | Extract → chunk → embed → store pipeline (`python -m indexing`) |
 | `retrieval/` | Semantic search over indexed chunks (`python -m retrieval`) |
+| `pipeline/` | The daily pipeline: crawl run, then indexing (`python -m pipeline`) |
 | `api/` | FastAPI app (`python -m api`) |
 | `ui/` | React + TypeScript dashboard |
+| `infra/` | AWS CDK: the daily pipeline and the dashboard stacks |
+| `Dockerfile`, `Dockerfile.api` | Images for the pipeline and for the API |
 | `tests/` | Unit tests (pytest, no network or database needed) |
 | `integration_tests/` | Scripts that run against the live source platform and a real database |
 | `CONTEXT.md` | The project's vocabulary: read this first |
@@ -177,6 +180,15 @@ uv run python -m integration_tests
 ```
 
 These are **not** part of the normal test run: they talk to the live procurement platform and need a reachable, **writable** database (use the local one). Detailed logs go to `integration_test.log`.
+
+## Deploying
+
+Both parts run on AWS and are deployed with CDK from `infra/`, as separate stacks:
+
+- **`TenderPyPipeline`**: the daily pipeline, on Fargate every night at 02:00 Casablanca time.
+- **`TenderPyWeb`**: the dashboard, with the API on Fargate and the UI in S3, both behind one CloudFront URL.
+
+See [`infra/README.md`](infra/README.md) for the secrets, settings and commands.
 
 ## Evaluation
 

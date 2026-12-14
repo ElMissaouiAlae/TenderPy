@@ -1,9 +1,10 @@
-"""CDK app for the daily pipeline. Run through the CDK CLI from infra/: see README.md."""
+"""CDK app: the daily pipeline and the dashboard. Run through the CDK CLI from infra/: see README.md."""
 
 import os
 
 from aws_cdk import App, Environment
 from tenderpy_infra.pipeline_stack import PipelineStack
+from tenderpy_infra.web_stack import WebStack
 
 account = os.environ.get("CDK_DEFAULT_ACCOUNT")
 region = os.environ.get("CDK_DEFAULT_REGION")
@@ -14,11 +15,9 @@ if not account or not region:
     )
 
 app = App()
-PipelineStack(
-    app,
-    "TenderPyPipeline",
-    # The default VPC is looked up, which needs a concrete account and region:
-    # the CDK CLI sets these from your AWS profile.
-    env=Environment(account=account, region=region),
-)
+# Both stacks look up the default VPC, which needs a concrete account and
+# region: the CDK CLI sets these from your AWS profile.
+env = Environment(account=account, region=region)
+PipelineStack(app, "TenderPyPipeline", env=env)
+WebStack(app, "TenderPyWeb", env=env)
 app.synth()
