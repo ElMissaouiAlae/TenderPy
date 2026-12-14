@@ -60,10 +60,15 @@ A contiguous piece of a DCE file's text, carrying enough metadata (tender, DCE f
 
 **Query**:
 The free-text question a user searches the indexed chunks with. Embedded with the same model as the chunks it is compared against.
+_Avoid_: question
 
 **Search hit**:
 A chunk returned for a query, carrying its citation (tender, DCE file, pages, headings) and its similarity score. A query can be scoped to a single tender or run across all tenders.
 _Avoid_: result, match, retrieved chunk, document
+
+**Answer**:
+Text generated for a query scoped to one tender, using only that query's search hits and citing them by number. Says so when the search hits don't contain what was asked. Not stored.
+_Avoid_: response, reply, completion
 
 **Status**:
 The current step a tender's processing has reached, stored on `TenderRecord.status` (`TenderStatus` enum): `DISCOVERED → DOWNLOADING → UPLOADED → CHUNKING → CHUNKED → EMBEDDING → INDEXED`, or `FAILED` if any step errors.

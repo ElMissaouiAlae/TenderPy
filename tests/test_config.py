@@ -130,3 +130,29 @@ def test_from_env_reads_pipeline_overrides(monkeypatch):
     assert settings.crawl_window_days == 1
     assert settings.index_limit == 2
     assert settings.run_time_budget_minutes == 30
+
+
+def test_from_env_reads_cloudflare_settings_when_present(monkeypatch):
+    monkeypatch.setattr("persistence.config.load_dotenv", lambda: None)
+    monkeypatch.setenv("DB_URL", "postgresql://user:pass@localhost/db")
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "account-123")
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "token-abc")
+
+    settings = Settings.from_env()
+
+    assert settings.require_cloudflare() == ("account-123", "token-abc")
+
+
+@pytest.mark.parametrize(
+    ("account_id", "api_token", "missing"),
+    [(None, "token-abc", "CLOUDFLARE_ACCOUNT_ID"), ("account-123", None, "CLOUDFLARE_API_TOKEN")],
+)
+def test_require_cloudflare_names_the_missing_variable(account_id, api_token, missing):
+    settings = Settings(
+        database_url="postgresql://unused",
+        cloudflare_account_id=account_id,
+        cloudflare_api_token=api_token,
+    )
+
+    with pytest.raises(ConfigurationError, match=missing):
+        settings.require_cloudflare()

@@ -23,6 +23,11 @@ class Settings:
             configured. Same lazy-validation caveat as s3_bucket_name.
         embedding_model: Name of the embedding model used for indexing.
         embedding_dim: Dimension of the vectors produced by embedding_model.
+        cloudflare_account_id: Cloudflare account whose Workers AI embeds
+            queries (ADR 0003), or None if not configured. Validated by
+            require_cloudflare() at the point of use.
+        cloudflare_api_token: API token for that account's Workers AI, or
+            None if not configured. Same caveat as cloudflare_account_id.
         pool_size: Connection pool size
         max_overflow: Maximum overflow connections beyond pool_size
         pool_timeout: Timeout in seconds for getting a connection from pool
@@ -43,6 +48,8 @@ class Settings:
     s3_region: str | None = None
     embedding_model: str = "BAAI/bge-m3"
     embedding_dim: int = 1024
+    cloudflare_account_id: str | None = None
+    cloudflare_api_token: str | None = None
     pool_size: int = 5
     max_overflow: int = 10
     pool_timeout: int = 30
@@ -65,7 +72,8 @@ class Settings:
         read if present but not required here - they're only validated by
         require_s3(), called at the point S3 access is actually needed, so
         that callers who only need database settings aren't forced to
-        configure S3.
+        configure S3. CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN work the
+        same way, validated by require_cloudflare().
 
         Returns:
             Settings instance configured from environment.
@@ -89,6 +97,8 @@ class Settings:
             s3_region=os.getenv("S3_REGION"),
             embedding_model=os.getenv("EMBEDDING_MODEL", cls.embedding_model),
             embedding_dim=int(os.getenv("EMBEDDING_DIM", str(cls.embedding_dim))),
+            cloudflare_account_id=os.getenv("CLOUDFLARE_ACCOUNT_ID"),
+            cloudflare_api_token=os.getenv("CLOUDFLARE_API_TOKEN"),
             pool_size=int(os.getenv("DB_POOL_SIZE", str(cls.pool_size))),
             max_overflow=int(os.getenv("DB_MAX_OVERFLOW", str(cls.max_overflow))),
             pool_timeout=int(os.getenv("DB_POOL_TIMEOUT", str(cls.pool_timeout))),
@@ -127,3 +137,23 @@ class Settings:
                 "S3_REGION environment variable is required"
             )
         return self.s3_bucket_name, self.s3_region
+
+    def require_cloudflare(self) -> tuple[str, str]:
+        """Validate that the Cloudflare Workers AI settings are present.
+
+        Returns:
+            An (account_id, api_token) tuple.
+
+        Raises:
+            ConfigurationError: if cloudflare_account_id or
+                cloudflare_api_token is missing.
+        """
+        if not self.cloudflare_account_id:
+            raise ConfigurationError(
+                "CLOUDFLARE_ACCOUNT_ID environment variable is required"
+            )
+        if not self.cloudflare_api_token:
+            raise ConfigurationError(
+                "CLOUDFLARE_API_TOKEN environment variable is required"
+            )
+        return self.cloudflare_account_id, self.cloudflare_api_token

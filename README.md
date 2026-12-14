@@ -105,6 +105,7 @@ Then fill in `.env`:
 | `DB_URL` | everything | Postgres connection string from the maintainer, or your local one |
 | `S3_BUCKET_NAME`, `S3_REGION` | DCE archive download, indexing | The bucket your AWS credentials can access |
 | `EMBEDDING_MODEL`, `EMBEDDING_DIM` | indexing, retrieval | Keep `BAAI/bge-m3` / `1024`: they must match the stored vectors |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | API answers | A free Cloudflare account and an API token with Workers AI access. The API embeds queries with Cloudflare's hosted bge-m3 (ADR 0003) |
 | `DB_POOL_*`, `DB_CONNECT_TIMEOUT` | optional | Connection pool tuning |
 | `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `AWS_BEDROCK_*` | retrieval eval only | Not needed to run the app |
 

@@ -17,7 +17,7 @@ from botocore.exceptions import ClientError
 from core.models import Tender
 from indexing.chunker import DoclingChunker
 from indexing.embedder import SentenceTransformerEmbedder
-from indexing.models import DceFile, DceFileStatus
+from indexing.models import DceFile, DceFileStatus, embedded_text
 from indexing.pipeline import IndexingPipeline
 from persistence.config import Settings
 from persistence.exceptions import RepositoryError
@@ -861,3 +861,11 @@ def test_a_tender_left_mid_indexing_by_an_earlier_run_is_indexed_and_uses_an_att
     assert repository.index_attempts[("EARLIER", "ORG")] == 2
     assert repository.history[("THIS-RUN", "ORG")] == []
     assert summary.indexed == 1
+
+
+def test_stored_headings_and_text_rebuild_the_exact_text_that_was_embedded(chunker):
+    text_chunks = chunker.chunk(FIXTURES / "cps.pdf")
+
+    assert any(chunk.headings for chunk in text_chunks)
+    for chunk in text_chunks:
+        assert embedded_text(chunk.headings, chunk.text) == chunk.embedding_text
