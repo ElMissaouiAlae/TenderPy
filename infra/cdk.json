@@ -6,6 +6,7 @@
     "s3BucketName": "",
     "s3Region": "",
     "alertEmail": "",
+    "pipelineScheduleEnabled": false,
     "pipelineSettings": {}
   }
 }
