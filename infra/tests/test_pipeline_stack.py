@@ -13,11 +13,13 @@ CONTEXT = {
     "s3BucketName": "tenderpy-dce-archives",
     "s3Region": "eu-west-3",
     "alertEmail": "ops@example.com",
+    "pipelineScheduleEnabled": True,
 }
 
 
-def _synth(outdir, **extra_context) -> Template:
-    app = App(context={**CONTEXT, **extra_context}, outdir=str(outdir))
+def _synth(outdir, *, without=(), **extra_context) -> Template:
+    context = {k: v for k, v in CONTEXT.items() if k not in without}
+    app = App(context={**context, **extra_context}, outdir=str(outdir))
     stack = PipelineStack(
         app,
         "TenderPyPipeline",
@@ -40,6 +42,18 @@ def test_runs_daily_at_two_in_the_morning_casablanca_time(template):
             "FlexibleTimeWindow": {"Mode": "OFF"},
         },
     )
+
+
+def test_schedule_is_deployed_disabled_when_paused(tmp_path):
+    template = _synth(tmp_path, pipelineScheduleEnabled=False)
+
+    template.has_resource_properties("AWS::Scheduler::Schedule", {"State": "DISABLED"})
+    template.resource_count_is("AWS::ECS::TaskDefinition", 1)
+
+
+def test_schedule_is_enabled_when_not_paused(template):
+    template.has_resource_properties("AWS::Scheduler::Schedule", {"State": "ENABLED"})
+    template.resource_count_is("AWS::ECS::TaskDefinition", 1)
 
 
 def test_a_schedule_that_cannot_start_the_task_gives_up_within_the_hour(template):
@@ -215,3 +229,27 @@ def test_pipeline_settings_passed_with_dash_c_as_json_text_are_read(tmp_path):
     template = _synth(tmp_path, pipelineSettings='{"INDEX_LIMIT": "50"}')
 
     assert _environment(template)["INDEX_LIMIT"] == "50"
+
+
+def test_schedule_state_must_be_set_explicitly(tmp_path):
+    with pytest.raises(
+        ValueError, match="CDK context value 'pipelineScheduleEnabled' is required"
+    ):
+        _synth(tmp_path, without={"pipelineScheduleEnabled"})
+
+
+@pytest.mark.parametrize(
+    ("text", "state"), [("false", "DISABLED"), ("true", "ENABLED")]
+)
+def test_schedule_state_passed_with_dash_c_as_text_is_read(tmp_path, text, state):
+    # `cdk deploy -c pipelineScheduleEnabled=false` passes a string.
+    template = _synth(tmp_path, pipelineScheduleEnabled=text)
+
+    template.has_resource_properties("AWS::Scheduler::Schedule", {"State": state})
+
+
+def test_schedule_state_that_is_not_true_or_false_fails_synth(tmp_path):
+    with pytest.raises(
+        ValueError, match="pipelineScheduleEnabled must be true or false"
+    ):
+        _synth(tmp_path, pipelineScheduleEnabled="no")

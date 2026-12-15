@@ -23,13 +23,19 @@ from constructs import Construct
 # The repo root, where the pipeline's Dockerfile is.
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
+# What a true/false context value may be: JSON booleans from cdk.json, or text
+# from `-c`.
+_FLAG_VALUES = {True: True, False: False, "true": True, "false": False}
+
 
 class PipelineStack(Stack):
     """The daily pipeline: image, Fargate task, schedule, logs and failure email.
 
     Reads its deployment values from CDK context (see infra/README.md):
-    dbUrlSecretName, s3BucketName, s3Region, alertEmail and, optionally,
-    pipelineSettings.
+    dbUrlSecretName, s3BucketName, s3Region, alertEmail,
+    pipelineScheduleEnabled and, optionally, pipelineSettings.
+    With pipelineScheduleEnabled false the schedule is deployed disabled and
+    everything else stays, so a run can still be started on demand.
     """
 
     def __init__(self, scope: Construct, construct_id: str, **kwargs) -> None:
@@ -40,6 +46,7 @@ class PipelineStack(Stack):
         bucket_region = self._require_context("s3Region")
         alert_email = self._require_context("alertEmail")
         pipeline_settings = self._pipeline_settings()
+        schedule_enabled = self._require_flag_context("pipelineScheduleEnabled")
 
         vpc = ec2.Vpc.from_lookup(self, "DefaultVpc", is_default=True)
         cluster = ecs.Cluster(self, "Cluster", vpc=vpc)
@@ -102,6 +109,7 @@ class PipelineStack(Stack):
             self,
             "DailySchedule",
             description="Runs the daily pipeline at 02:00 Moroccan time",
+            enabled=schedule_enabled,
             schedule=scheduler.ScheduleExpression.cron(
                 minute="0",
                 hour="2",
@@ -195,8 +203,22 @@ class PipelineStack(Stack):
     def _require_context(self, key: str) -> str:
         value = self.node.try_get_context(key)
         if not value:
-            raise ValueError(
-                f"CDK context value '{key}' is required: set it in infra/cdk.json "
-                f"or pass -c {key}=... (see infra/README.md)"
-            )
+            raise _missing_context(key)
         return str(value)
+
+    def _require_flag_context(self, key: str) -> bool:
+        value = self.node.try_get_context(key)
+        if value is None or value == "":
+            raise _missing_context(key)
+        # `-c key=false` arrives as text, and "false" is truthy.
+        normalized = value.lower() if isinstance(value, str) else value
+        if normalized not in _FLAG_VALUES:
+            raise ValueError(f"{key} must be true or false, got {value!r}")
+        return _FLAG_VALUES[normalized]
+
+
+def _missing_context(key: str) -> ValueError:
+    return ValueError(
+        f"CDK context value '{key}' is required: set it in infra/cdk.json "
+        f"or pass -c {key}=... (see infra/README.md)"
+    )

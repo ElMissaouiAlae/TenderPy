@@ -6,12 +6,33 @@ from sqlalchemy import delete, select, update
 
 from core.dates import MOROCCO
 from core.models import Tender
+from indexing.models import Chunk, DceFile, DceFileStatus
+from indexing.vector_store import PgVectorStore
 from persistence import Database, Settings, TenderRecord, TenderRepository, TenderStatus
 from persistence.tender_lookup import PostgresTenderLookup
 
 from .config import logger
 
 ORGANIZATION_ACRONYM = "TENDER-LOOKUP-TEST-ORG"
+EMBEDDING_MODEL = "integration-test-tender-lookup-model"
+
+
+def _dce_file_with_one_chunk(dim: int) -> DceFile:
+    return DceFile(
+        path="CPS.pdf",
+        file_type="pdf",
+        status=DceFileStatus.CHUNKED,
+        chunks=[
+            Chunk(
+                index=0,
+                text="Le délai d'exécution est de 6 mois.",
+                page_numbers=(1,),
+                headings=("Article 1",),
+                embedding_model=EMBEDDING_MODEL,
+                embedding=[1.0] + [0.0] * (dim - 1),
+            )
+        ],
+    )
 
 
 def test_tender_lookup():
@@ -19,7 +40,9 @@ def test_tender_lookup():
 
     Saves tenders in every relevant state, then checks that all of them are
     listed and can be fetched by id, and that has_dce_archive is true exactly
-    for those that reached UPLOADED (including FAILED after upload).
+    for those that reached UPLOADED (including FAILED after upload). Then
+    checks that searchable is true exactly for tenders with chunks, whatever
+    their status, including a FAILED tender that kept its chunks.
 
     Raises on any failure instead of swallowing it - callers must not treat
     a caught exception here as a passing run.
@@ -32,7 +55,8 @@ def test_tender_lookup():
 
     database = None
     try:
-        database = Database(Settings.from_env())
+        settings = Settings.from_env()
+        database = Database(settings)
         repository = TenderRepository(database)
         lookup = PostgresTenderLookup(database)
 
@@ -137,6 +161,31 @@ def test_tender_lookup():
             ORGANIZATION_ACRONYM,
         ):
             raise AssertionError(f"Unexpected detail for the DISCOVERED tender: {detail}")
+
+        # searchable: chunks, not status, decide. The FAILED tender kept the
+        # chunks of an earlier index; the UPLOADED one has a DCE file with none.
+        store = PgVectorStore(database)
+        with_chunks = [f"LOOKUP-{run_id}-INDEXED", f"LOOKUP-{run_id}-FAILED-EMBEDDING"]
+        for reference_number in with_chunks:
+            store.replace_tender_files(
+                Tender(tender_id=reference_number, organization_acronym=ORGANIZATION_ACRONYM),
+                [_dce_file_with_one_chunk(settings.embedding_dim)],
+            )
+        store.replace_tender_files(
+            Tender(
+                tender_id=f"LOOKUP-{run_id}-UPLOADED", organization_acronym=ORGANIZATION_ACRONYM
+            ),
+            [DceFile(path="plans.dwg", file_type="dwg", status=DceFileStatus.SKIPPED)],
+        )
+        searchable = {}
+        for reference_number, id in ids.items():
+            fetched_detail = lookup.get_tender(id)
+            if fetched_detail is not None:
+                searchable[reference_number] = fetched_detail.searchable
+        expected_searchable = {reference: reference in with_chunks for reference in ids}
+        logger.info(f"Searchable by id (reference -> searchable): {searchable}")
+        if searchable != expected_searchable:
+            raise AssertionError(f"Expected searchable {expected_searchable}, got {searchable}")
 
         logger.info("Tender lookup verified successfully")
     finally:

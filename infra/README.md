@@ -2,7 +2,7 @@
 
 AWS CDK (Python) for two stacks, deployed separately:
 
-- **`TenderPyPipeline`**: the daily pipeline. One Fargate task that runs `python -m pipeline` every day at 02:00 Africa/Casablanca, with logs in CloudWatch for 30 days and an email when a run crashes. See `.scratch/daily-pipeline/spec.md` and `docs/adr/0002-scheduled-pipeline-on-fargate.md`.
+- **`TenderPyPipeline`**: the daily pipeline. One Fargate task that runs `python -m pipeline` every day at 02:00 Africa/Casablanca, with logs in CloudWatch for 30 days and an email when a run crashes. The schedule can be paused while everything else stays deployed: see [Pausing and resuming the daily pipeline](#pausing-and-resuming-the-daily-pipeline). See `.scratch/daily-pipeline/spec.md` and `docs/adr/0002-scheduled-pipeline-on-fargate.md`.
 - **`TenderPyWeb`**: the dashboard. The API on Fargate behind a load balancer, the UI in S3, both behind one CloudFront URL. See [The dashboard](#the-dashboard-tenderpyweb) below.
 
 `cdk deploy` builds each stack's image (the root `Dockerfile` for the pipeline, `Dockerfile.api` for the API) and pushes it to ECR, so Docker must be running. Images are built for x86_64.
@@ -46,6 +46,7 @@ Set these in the `context` block of `infra/cdk.json`, or pass each one as `-c ke
 | `s3BucketName` | The DCE archive bucket. The pipeline can read and write this bucket only; the API can only read it |
 | `s3Region` | The bucket's region |
 | `alertEmail` | Address that gets an email when a run crashes |
+| `pipelineScheduleEnabled` | Pipeline only. `true` to run the pipeline every night, `false` to deploy the schedule paused. Required, so the state is always explicit. `cdk.json` sets it to `false`: see [Pausing and resuming the daily pipeline](#pausing-and-resuming-the-daily-pipeline) |
 | `pipelineSettings` | Optional, pipeline only. Extra environment variables for the task, e.g. `{"INDEX_LIMIT": "50", "RUN_TIME_BUDGET_MINUTES": "300"}`. Any `Settings` variable except `DB_URL`. With `-c`, pass it as JSON text: `-c pipelineSettings='{"INDEX_LIMIT": "50"}'` |
 
 ## 3. Bootstrap and deploy
@@ -80,6 +81,16 @@ aws ecs run-task \
 To change settings for one run, add `--overrides '{"containerOverrides":[{"name":"pipeline","environment":[{"name":"INDEX_LIMIT","value":"1"}]}]}'`.
 
 Follow the logs with `aws logs tail <LogGroupName> --follow`.
+
+## Pausing and resuming the daily pipeline
+
+The schedule is paused for now (`pipelineScheduleEnabled` is `false` in `cdk.json`): the project doesn't need new tenders every day, and each run costs Fargate time, S3 storage and database growth. Paused, `DailySchedule` is deployed in the disabled state. The task definition, image, secrets, logs and failure email all stay deployed, so a run can still be started at any time.
+
+- **Resume:** set `"pipelineScheduleEnabled": true` in `cdk.json`, then `npx aws-cdk@2 deploy TenderPyPipeline`. The next run is at 02:00 Africa/Casablanca.
+- **Pause again:** set it back to `false` and deploy again.
+- **One run while paused:** use the `aws ecs run-task` command in [Run a task on demand](#run-a-task-on-demand). The failure email still applies to that run.
+
+Don't pause or resume the schedule in the EventBridge Scheduler console. The stack doesn't know about that change, and the next `cdk deploy TenderPyPipeline` silently sets the schedule back to whatever `cdk.json` says. Change `cdk.json` and deploy, so the repo always says what's deployed.
 
 ## When you get an email
 

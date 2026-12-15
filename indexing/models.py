@@ -97,3 +97,20 @@ class SearchHit:
     page_numbers: tuple[int, ...]
     headings: tuple[str, ...]
     distance: float
+
+
+def embedded_text(headings: tuple[str, ...] | list[str], text: str) -> str:
+    """Rebuild the text a chunk was embedded from, given its stored headings and text.
+
+    Matches Docling's contextualize() as DoclingChunker uses it: the headings,
+    outermost first, then the chunk text, one per line. Lets a stored chunk be
+    re-embedded exactly as at indexing.
+
+    Args:
+        headings: The chunk's section headings, outermost first.
+        text: The chunk's text.
+
+    Returns:
+        The text the chunk's stored vector was embedded from.
+    """
+    return "\n".join([*headings, text])
