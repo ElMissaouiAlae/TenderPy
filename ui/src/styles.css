@@ -131,12 +131,21 @@ a {
 .sidebar__brand {
   display: flex;
   align-items: center;
-  gap: 10px;
   height: var(--topbar-height);
   padding: 0 var(--sidebar-inset);
 }
 
-.sidebar__logo {
+/* Logo and name, in the sidebar and at the top of the landing page. */
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--target-size);
+  border-radius: var(--radius-control);
+  text-decoration: none;
+}
+
+.brand__logo {
   display: flex;
   flex: none;
   align-items: center;
@@ -148,7 +157,7 @@ a {
   color: var(--surface);
 }
 
-.sidebar__brand-name {
+.brand__name {
   color: var(--heading);
   font-size: var(--text-brand);
   font-weight: 800;
@@ -1084,6 +1093,232 @@ button.button--primary:disabled {
   overflow-wrap: anywhere;
 }
 
+/* Landing page: full-width bands of centred content, outside the layout.
+   Its type is larger than the app's scale, which stops at 28px. */
+.landing {
+  --text-hero: clamp(34px, 5.5vw, 56px);
+  --text-band-title: clamp(26px, 3.5vw, 36px);
+  --reading-width: 800px;
+  --band-space: clamp(48px, 8vw, 96px);
+  line-height: 1.5;
+}
+
+.landing__inner {
+  width: 100%;
+  max-width: calc(var(--content-max-width) + 2 * var(--space-5));
+  margin: 0 auto;
+  padding: 0 var(--space-5);
+}
+
+.landing__header {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.landing__header .landing__inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  min-height: var(--topbar-height-phone);
+}
+
+.landing__title {
+  margin: 0;
+  color: var(--heading);
+  font-size: var(--text-band-title);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+
+.landing__text {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-h3);
+  text-wrap: pretty;
+}
+
+/* Centred, so the screenshot fits full width under the text. */
+.landing-hero {
+  padding: var(--band-space) 0;
+  background: var(--surface);
+}
+
+.landing-hero__content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-5);
+  max-width: var(--reading-width);
+  margin: 0 auto;
+  text-align: center;
+}
+
+.landing-hero__title {
+  font-size: var(--text-hero);
+  line-height: 1.1;
+}
+
+.landing__note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-body-2);
+}
+
+.landing-stats {
+  padding: var(--space-7) 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.landing-stats__list {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-5);
+  margin: 0;
+  text-align: center;
+}
+
+/* The number shows above its label, which comes first in the page. */
+.landing-stats__item {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+}
+
+.landing-stats__item dt {
+  color: var(--muted);
+  font-size: var(--text-body-2);
+}
+
+.landing-stats__item dd {
+  margin: 0;
+  color: var(--heading);
+  font-size: var(--text-band-title);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+}
+
+.landing-features {
+  display: flex;
+  flex-direction: column;
+  gap: var(--band-space);
+  padding-block: var(--band-space);
+}
+
+/* Text beside an illustration, swapping sides on every other feature. */
+.landing-feature {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  gap: var(--band-space);
+}
+
+.landing-feature:nth-child(even) .landing-feature__text {
+  order: 1;
+}
+
+.landing-feature__text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+.landing-feature__link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target-size);
+  font-weight: 500;
+}
+
+/* Illustrations, built from the app's own cards, tags and bars. */
+.landing-sketch {
+  gap: var(--space-4);
+  padding: var(--space-6);
+  color: var(--heading);
+  font-size: var(--text-body-2);
+}
+
+.landing-sketch p {
+  margin: 0;
+}
+
+.landing-sketch__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.landing-sketch__row + .landing-sketch__row {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--divider);
+}
+
+.landing-sketch__muted {
+  color: var(--muted);
+}
+
+.landing-sketch__query {
+  align-self: flex-end;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-card-phone);
+  background: var(--accent);
+  color: var(--surface);
+}
+
+.landing-sketch__answer {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-card-phone);
+  background: var(--accent-soft);
+}
+
+.landing-faq {
+  padding: var(--band-space) 0;
+  background: var(--surface);
+}
+
+.landing-faq__content {
+  max-width: var(--reading-width);
+  margin: 0 auto;
+}
+
+.landing-faq__content .landing__title {
+  margin-bottom: var(--space-5);
+  text-align: center;
+}
+
+.landing-faq__item {
+  border-bottom: 1px solid var(--border);
+}
+
+.landing-faq__item summary {
+  padding: var(--space-4) 0;
+  color: var(--heading);
+  font-size: var(--text-h3);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.landing-faq__item p {
+  margin: 0;
+  padding-bottom: var(--space-5);
+  color: var(--muted);
+}
+
+.landing-cta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-5);
+  padding-block: var(--band-space);
+  text-align: center;
+}
+
 /* Phone width (frame 169:3352): the sidebar becomes a drawer opened by
    the top bar's menu button, and the title centres between them. */
 @media (max-width: 720px) {
@@ -1234,6 +1469,28 @@ button.button--primary:disabled {
     align-items: center;
     justify-content: space-between;
     text-align: left;
+  }
+
+  .landing-stats__list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* Text first, then its illustration, whichever side it is on. */
+  .landing-feature {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-5);
+  }
+
+  .landing-feature:nth-child(even) .landing-feature__text {
+    order: 0;
+  }
+
+  .landing__text {
+    font-size: var(--text-body);
+  }
+
+  .landing-sketch {
+    padding: var(--space-5);
   }
 }
 
