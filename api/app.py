@@ -317,6 +317,15 @@ def create_app(
             raise HTTPException(status_code=404, detail="Tender not found")
         return detail
 
+    @app.get("/live")
+    def live() -> dict[str, str]:
+        """Report that the API is up, without touching the database.
+
+        The load balancer's health check: it only accepts 200-499 as healthy,
+        so it can't use /health, which answers 503 during a database outage.
+        """
+        return {"api": "ok"}
+
     @app.get("/health")
     def health() -> JSONResponse:
         """Report whether the database answers: 200 if it does, 503 if not."""

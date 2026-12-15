@@ -35,6 +35,36 @@ aws secretsmanager create-secret \
 
 After changing it, restart the API so it reads the new value: `aws ecs update-service --cluster <ApiClusterName> --service <ApiServiceName> --force-new-deployment`.
 
+The API also answers queries about a tender from its chunks, so its read-only user needs `SELECT` on the two tables they live in. Run this once in the database, as the database owner:
+
+```sql
+GRANT SELECT ON chunks, dce_files TO <read-only user>;
+```
+
+## 1b. Set up answering (once, by hand)
+
+The dashboard's query box embeds queries with Cloudflare Workers AI (ADR 0003) and writes answers with Claude Haiku 4.5 on Amazon Bedrock. `python -m api` refuses to start without both, so do this before deploying `TenderPyWeb`.
+
+**Cloudflare token.** In the Cloudflare dashboard, create an API token from the *Workers AI* template (the same kind as `CLOUDFLARE_API_TOKEN` in a local `.env`), then store it as plain text. The secret's name is fixed:
+
+```sh
+aws secretsmanager create-secret \
+  --name tenderpy/cloudflare-api-token \
+  --secret-string 'CLOUDFLARE_API_TOKEN_VALUE'
+```
+
+**Bedrock model access.** In the Bedrock console, in the stack's region, check that Anthropic's Claude Haiku 4.5 is enabled under *Model access*. The API calls Bedrock in the stack's own region with its task role, so there's no key to store. Haiku 4.5 is called through a cross-region inference profile whose prefix matches the stack's region: set `bedrockModelId` (step 2) to `us.anthropic.claude-haiku-4-5-20251001-v1:0` for a US region, `eu.anthropic.claude-haiku-4-5-20251001-v1:0` for an EU one. Any model that accepts a system prompt in Bedrock's Converse API works the same way. The task role can invoke that model or profile and nothing else.
+
+**Budget alert.** Answers are paid per token on the AWS bill. The API caps them at 200 queries a day, but set an alert anyway, e.g. $10 a month:
+
+```sh
+aws budgets create-budget --account-id <ACCOUNT_ID> \
+  --budget '{"BudgetName":"tenderpy-monthly","BudgetLimit":{"Amount":"10","Unit":"USD"},"TimeUnit":"MONTHLY","BudgetType":"COST"}' \
+  --notifications-with-subscribers '[{"Notification":{"NotificationType":"ACTUAL","ComparisonOperator":"GREATER_THAN","Threshold":80,"ThresholdType":"PERCENTAGE"},"Subscribers":[{"SubscriptionType":"EMAIL","Address":"<alert email>"}]}]'
+```
+
+It emails when actual spend passes 80% of the month's budget. Cloudflare Workers AI's free daily allocation covers 200 queries a day.
+
 ## 2. Set the context values
 
 Set these in the `context` block of `infra/cdk.json`, or pass each one as `-c key=value`:
@@ -46,6 +76,8 @@ Set these in the `context` block of `infra/cdk.json`, or pass each one as `-c ke
 | `s3BucketName` | The DCE archive bucket. The pipeline can read and write this bucket only; the API can only read it |
 | `s3Region` | The bucket's region |
 | `alertEmail` | Address that gets an email when a run crashes |
+| `cloudflareAccountId` | Web only. The Cloudflare account that embeds queries (Workers AI). Not a secret: the token is (step 1b) |
+| `bedrockModelId` | Web only. The Bedrock model or inference profile that writes answers, e.g. `us.anthropic.claude-haiku-4-5-20251001-v1:0` (step 1b) |
 | `pipelineScheduleEnabled` | Pipeline only. `true` to run the pipeline every night, `false` to deploy the schedule paused. Required, so the state is always explicit. `cdk.json` sets it to `false`: see [Pausing and resuming the daily pipeline](#pausing-and-resuming-the-daily-pipeline) |
 | `pipelineSettings` | Optional, pipeline only. Extra environment variables for the task, e.g. `{"INDEX_LIMIT": "50", "RUN_TIME_BUDGET_MINUTES": "300"}`. Any `Settings` variable except `DB_URL`. With `-c`, pass it as JSON text: `-c pipelineSettings='{"INDEX_LIMIT": "50"}'` |
 
@@ -106,11 +138,12 @@ browser ── CloudFront ──┬── /*      ──► S3 bucket (the built
 ```
 
 - **One URL.** The UI calls the API under `/api` (as the Vite dev server does locally). A CloudFront Function strips that prefix before the request reaches the API, so there is no CORS. Another sends client-side routes (`/tenders/42`) to `index.html`.
-- **API:** one 0.25 vCPU / 512 MB Fargate task from `Dockerfile.api`, with base dependencies only (no torch or Docling). It reads `DB_URL` from the read-only secret and can only *read* the DCE archive bucket. A deploy starts the new task before stopping the old one, and rolls back if the new one never becomes healthy.
-- **Load balancer:** accepts requests only from CloudFront's addresses (the AWS-managed `com.amazonaws.global.cloudfront.origin-facing` prefix list). Its health check calls `/health` and accepts 200 or 503: `/health` answers 503 while the database is unreachable, and replacing a working API wouldn't fix that.
+- **API:** one 0.25 vCPU / 512 MB Fargate task from `Dockerfile.api`, with base dependencies only (no torch or Docling). It reads `DB_URL` from the read-only secret and `CLOUDFLARE_API_TOKEN` from `tenderpy/cloudflare-api-token`. Its role can only *read* the DCE archive bucket and invoke the configured Bedrock model. A deploy starts the new task before stopping the old one, and rolls back if the new one never becomes healthy.
+- **Load balancer:** accepts requests only from CloudFront's addresses (the AWS-managed `com.amazonaws.global.cloudfront.origin-facing` prefix list). Its health check calls `/live`, which answers 200 whenever the API is up, without touching the database. `/health` answers 503 while the database is unreachable, which a load balancer can't count as healthy (it accepts only 200–499), and replacing a working API wouldn't fix that anyway.
 - **UI:** `cdk deploy` builds it (`npm ci && npm run build` in `ui/`, with your npm, or in a Node container if npm isn't installed), uploads it to a private bucket that only CloudFront can read, and clears CloudFront's cache.
-- **No login.** Anyone with the URL can browse tenders and download DCE archives.
-- **Cost:** roughly $25–30 a month, mostly the load balancer and the task. CloudFront and S3 are a few cents at this traffic.
+- **Methods:** CloudFront passes every method under `/api/*`, because queries are `POST`ed to the answers endpoint. The API answers 405 to anything it has no route for.
+- **No login.** Anyone with the URL can browse tenders, download DCE archives and ask queries. Queries are capped at 200 a day across all users and 500 characters each.
+- **Cost:** roughly $25–30 a month, mostly the load balancer and the task. CloudFront and S3 are a few cents at this traffic. Answers add Bedrock tokens, at most 200 queries a day: see the budget alert in step 1b.
 
 ### Deploy
 
@@ -129,6 +162,7 @@ To ship a new version of the API or the UI, deploy `TenderPyWeb` again from an u
 ### When something's wrong
 
 - `WebUrl/api/health` answers `{"database":"unreachable", ...}`: the API is up but can't reach the database. Check the secret's value and that the database accepts connections from the task's public IP.
+- The query box says "Search is unavailable right now": Cloudflare or Bedrock failed. The API logs say which (`Answering failed: ...`). Check the Cloudflare token, and that Haiku 4.5 access is enabled in Bedrock.
 - `WebUrl/api/...` answers 502 or 504: the load balancer has no healthy task. Look at the service's events in the ECS console and at the logs: `aws logs tail <ApiLogGroupName> --follow`.
 
 ## Tests

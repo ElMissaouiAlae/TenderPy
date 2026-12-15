@@ -383,6 +383,19 @@ def test_health_is_unavailable_with_the_reason_when_the_database_is_unreachable(
     assert response.json() == {"database": "unreachable", "reason": "host does not resolve"}
 
 
+def test_live_answers_while_the_database_is_unreachable(make_client):
+    # The load balancer's health check: the API process is up, whatever the
+    # database's state.
+    client = make_client(
+        database_health=DatabaseHealth(reachable=False, reason="host does not resolve")
+    )
+
+    response = client.get("/live")
+
+    assert response.status_code == 200
+    assert response.json() == {"api": "ok"}
+
+
 def test_health_never_carries_the_database_url_or_credentials(make_client):
     # The Postgres probe keeps the URL out of its reason (checked in
     # integration_tests/database_probe.py); /health must not add it back.
