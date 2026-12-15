@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation } from "react-router";
 
+import { Brand } from "./Brand";
+
 // Add an entry here alongside each new top-level route. The top bar's title
 // is the label of the entry the current URL falls under.
 const NAV_ENTRIES: { to: string; label: string; icon: ReactNode }[] = [
@@ -50,12 +52,7 @@ export function Layout() {
     <div className={menuOpen ? "layout layout--menu-open" : "layout"}>
       <aside className="sidebar" id="sidebar">
         <div className="sidebar__brand">
-          <span className="sidebar__logo">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
-              <path d="M5 6h14M12 6v13" />
-            </svg>
-          </span>
-          <span className="sidebar__brand-name">TenderPy</span>
+          <Brand />
         </div>
         <nav className="sidebar__nav" aria-label="Main" ref={navRef}>
           {NAV_ENTRIES.map((entry) => (
