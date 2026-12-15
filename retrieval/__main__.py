@@ -11,7 +11,7 @@ import logging
 import sys
 
 from core.models import Tender
-from indexing.embedder import SentenceTransformerEmbedder
+from indexing.embedder import CloudflareEmbedder
 from indexing.models import SearchHit
 from indexing.vector_store import PgVectorStore
 from persistence import Database, RecordNotFoundError, Settings
@@ -69,12 +69,11 @@ def main() -> None:
         else Tender(tender_id=args.tender, organization_acronym=args.org)
     )
     settings = Settings.from_env()
+    account_id, api_token = settings.require_cloudflare()
     database = Database(settings)
     try:
         retriever = Retriever(
-            embedder=SentenceTransformerEmbedder(
-                settings.embedding_model, settings.embedding_dim
-            ),
+            embedder=CloudflareEmbedder(account_id, api_token, dimension=settings.embedding_dim),
             vector_store=PgVectorStore(database),
         )
         hits = retriever.retrieve(args.query, top_k=args.top_k, tender=tender)

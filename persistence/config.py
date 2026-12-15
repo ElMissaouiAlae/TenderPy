@@ -21,10 +21,13 @@ class Settings:
             used - call require_s3() at the point of use to validate.
         s3_region: AWS region the S3 bucket lives in, or None if not
             configured. Same lazy-validation caveat as s3_bucket_name.
-        embedding_model: Name of the embedding model used for indexing.
-        embedding_dim: Dimension of the vectors produced by embedding_model.
+        embedding_model: Hugging Face name of the embedding model whose
+            tokenizer sizes chunks. The vectors themselves come from
+            Cloudflare's hosted bge-m3 (ADR 0003), so keep "BAAI/bge-m3".
+        embedding_dim: Dimension of the embedding vectors, which must match
+            the stored ones.
         cloudflare_account_id: Cloudflare account whose Workers AI embeds
-            queries (ADR 0003), or None if not configured. Validated by
+            chunks and queries (ADR 0003), or None if not configured. Validated by
             require_cloudflare() at the point of use.
         cloudflare_api_token: API token for that account's Workers AI, or
             None if not configured. Same caveat as cloudflare_account_id.

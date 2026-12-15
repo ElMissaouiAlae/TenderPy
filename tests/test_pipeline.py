@@ -210,7 +210,9 @@ def test_the_summary_line_counts_both_stages_including_tenders_left_by_earlier_r
     )
     discovery = FakeDiscovery(repository, [tender("T1"), tender("T2"), tender("T9")])
     downloaders = FakeDownloaders(failing={"T2"})
-    indexing = FakeIndexing(IndexingSummary(indexed=4, failed=1, abandoned=1))
+    indexing = FakeIndexing(
+        IndexingSummary(indexed=4, failed=1, abandoned=1, not_reached_by_embedding_quota=2)
+    )
 
     with caplog.at_level("INFO", logger="pipeline.run"):
         summary = run_pipeline(repository, discovery, downloaders, indexing)
@@ -220,7 +222,7 @@ def test_the_summary_line_counts_both_stages_including_tenders_left_by_earlier_r
     assert caplog.records[-1].getMessage() == (
         "Pipeline run summary: discovered=3 downloaded=2 download_failures=1 "
         "abandoned_at_download=0 indexed=4 indexing_failures=1 abandoned_at_indexing=1 "
-        "not_reached_by_time_budget=0"
+        "not_reached_by_time_budget=0 not_reached_by_embedding_quota=2"
     )
     assert summary.exit_code == 0
 
@@ -321,4 +323,4 @@ def test_indexing_stops_at_the_time_budget_counted_from_the_run_start(caplog):
 
     # The run reads the clock first, when it starts.
     assert indexing.budget_ends == [datetime(2026, 12, 3, 1, 0, tzinfo=UTC)]
-    assert caplog.records[-1].getMessage().endswith(" not_reached_by_time_budget=4")
+    assert " not_reached_by_time_budget=4 " in caplog.records[-1].getMessage()

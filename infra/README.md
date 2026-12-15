@@ -43,7 +43,7 @@ GRANT SELECT ON chunks, dce_files TO <read-only user>;
 
 ## 1b. Set up answering (once, by hand)
 
-The dashboard's query box embeds queries with Cloudflare Workers AI (ADR 0003) and writes answers with Claude Haiku 4.5 on Amazon Bedrock. `python -m api` refuses to start without both, so do this before deploying `TenderPyWeb`.
+The dashboard's query box embeds queries with Cloudflare Workers AI (ADR 0003) and writes answers with Claude Haiku 4.5 on Amazon Bedrock. `python -m api` refuses to start without both, so do this before deploying `TenderPyWeb`. The pipeline embeds chunks through the same Cloudflare account and token, so do the Cloudflare part before deploying `TenderPyPipeline` too.
 
 **Cloudflare token.** In the Cloudflare dashboard, create an API token from the *Workers AI* template (the same kind as `CLOUDFLARE_API_TOKEN` in a local `.env`), then store it as plain text. The secret's name is fixed:
 
@@ -63,7 +63,7 @@ aws budgets create-budget --account-id <ACCOUNT_ID> \
   --notifications-with-subscribers '[{"Notification":{"NotificationType":"ACTUAL","ComparisonOperator":"GREATER_THAN","Threshold":80,"ThresholdType":"PERCENTAGE"},"Subscribers":[{"SubscriptionType":"EMAIL","Address":"<alert email>"}]}]'
 ```
 
-It emails when actual spend passes 80% of the month's budget. Cloudflare Workers AI's free daily allocation covers 200 queries a day.
+It emails when actual spend passes 80% of the month's budget. Cloudflare Workers AI's free daily allocation (10,000 neurons) covers 200 queries a day and the chunks of about 300 typical tenders. When it runs out during indexing, the tender in progress fails at `CHUNKED`, the run starts no more tenders (`not_reached_by_embedding_quota` in the summary line), and the next run resumes them.
 
 ## 2. Set the context values
 
@@ -76,7 +76,7 @@ Set these in the `context` block of `infra/cdk.json`, or pass each one as `-c ke
 | `s3BucketName` | The DCE archive bucket. The pipeline can read and write this bucket only; the API can only read it |
 | `s3Region` | The bucket's region |
 | `alertEmail` | Address that gets an email when a run crashes |
-| `cloudflareAccountId` | Web only. The Cloudflare account that embeds queries (Workers AI). Not a secret: the token is (step 1b) |
+| `cloudflareAccountId` | The Cloudflare account that embeds chunks (pipeline) and queries (web) with Workers AI. Not a secret: the token is (step 1b) |
 | `bedrockModelId` | Web only. The Bedrock model or inference profile that writes answers, e.g. `us.anthropic.claude-haiku-4-5-20251001-v1:0` (step 1b) |
 | `pipelineScheduleEnabled` | Pipeline only. `true` to run the pipeline every night, `false` to deploy the schedule paused. Required, so the state is always explicit. `cdk.json` sets it to `false`: see [Pausing and resuming the daily pipeline](#pausing-and-resuming-the-daily-pipeline) |
 | `pipelineSettings` | Optional, pipeline only. Extra environment variables for the task, e.g. `{"INDEX_LIMIT": "50", "RUN_TIME_BUDGET_MINUTES": "300"}`. Any `Settings` variable except `DB_URL`. With `-c`, pass it as JSON text: `-c pipelineSettings='{"INDEX_LIMIT": "50"}'` |

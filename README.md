@@ -38,7 +38,7 @@ This README is for contributors: it explains how the pieces fit together and how
 ```
 
 1. **Crawl run**: discovers tenders published on the source platform in the last 3 days, records each one as a `TenderRecord`, and fetches every new tender's DCE archive into S3 (status `UPLOADED`). Tenders found again are updated, not duplicated. The daily pipeline (`python -m pipeline`) runs a crawl run and then indexing; on AWS it runs every night on Fargate.
-2. **Indexing**: takes `UPLOADED` tenders, extracts and chunks their DCE archives with Docling, embeds the chunks with `BAAI/bge-m3` and stores them in Postgres with pgvector. A tender that fails the same stage three times is *abandoned*: it stays `FAILED` and is no longer retried automatically.
+2. **Indexing**: takes `UPLOADED` tenders, extracts and chunks their DCE archives with Docling, embeds the chunks with `BAAI/bge-m3` on Cloudflare Workers AI and stores them in Postgres with pgvector. A tender that fails the same stage three times is *abandoned*: it stays `FAILED` and is no longer retried automatically.
 3. **API**: a FastAPI app serving tenders, tender details, DCE archive downloads, Insights figures and a health check.
 4. **UI**: a React single-page app. In development, Vite proxies `/api/*` to the API, so no CORS setup is needed.
 
@@ -87,7 +87,7 @@ The Python dependencies come in two layers:
 | Install | What you get | Used by |
 | --- | --- | --- |
 | `uv sync --no-default-groups` | Base: FastAPI, SQLAlchemy, boto3, … | A deployed API (no torch, no Docling) |
-| `uv sync --no-default-groups --extra pipeline` | Base + Docling, sentence-transformers, CPU torch | The pipeline's Docker image |
+| `uv sync --no-default-groups --extra pipeline` | Base + Docling, CPU torch | The pipeline's Docker image |
 | `uv sync` | Base + pipeline extra + dev tools | Local development and tests |
 
 Without uv: `python -m venv .venv && source .venv/bin/activate && pip install -e ".[pipeline]" pytest ruff httpx`.
@@ -104,8 +104,8 @@ Then fill in `.env`:
 | --- | --- | --- |
 | `DB_URL` | everything | Postgres connection string from the maintainer, or your local one |
 | `S3_BUCKET_NAME`, `S3_REGION` | DCE archive download, indexing | The bucket your AWS credentials can access |
-| `EMBEDDING_MODEL`, `EMBEDDING_DIM` | indexing, retrieval | Keep `BAAI/bge-m3` / `1024`: they must match the stored vectors |
-| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | API answers | A free Cloudflare account and an API token with Workers AI access. The API embeds queries with Cloudflare's hosted bge-m3 (ADR 0003) |
+| `EMBEDDING_MODEL`, `EMBEDDING_DIM` | indexing, retrieval | Keep `BAAI/bge-m3` / `1024`. `EMBEDDING_MODEL` names the tokenizer that sizes chunks; the vectors always come from Cloudflare's hosted bge-m3, and `EMBEDDING_DIM` must match them and the stored vectors |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | indexing, retrieval, API answers | A free Cloudflare account and an API token with Workers AI access. Chunks and queries are embedded with Cloudflare's hosted bge-m3 (ADR 0003). The free 10,000 neurons a day cover about 300 typical tenders; past that, indexing stops and the next run resumes |
 | `DB_POOL_*`, `DB_CONNECT_TIMEOUT` | optional | Connection pool tuning |
 | `BEDROCK_MODEL_ID`, `AWS_BEDROCK_REGION` | API answers | The Claude Haiku 4.5 inference profile on Amazon Bedrock, e.g. `eu.anthropic.claude-haiku-4-5-20251001-v1:0` (prefix matching the region) and the region to call it in. Your AWS credentials need Bedrock model access |
 | `AWS_BEDROCK_PROFILE` | API answers, optional | A local AWS profile for Bedrock; unset, the standard AWS chain is used (the task role in AWS) |
@@ -137,7 +137,7 @@ The dev server proxies `/api` to `http://127.0.0.1:8000`. Point it elsewhere wit
 
 ### 5. Indexing and search (optional)
 
-Indexing downloads the bge-m3 model on first run (a few GB) and writes to the database:
+Indexing downloads Docling's PDF models and the bge-m3 tokenizer on first run, embeds through Cloudflare Workers AI (so `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` must be set), and writes to the database:
 
 ```bash
 uv run python -m indexing --limit 5

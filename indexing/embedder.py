@@ -8,8 +8,6 @@ from typing import Any, Protocol
 
 import requests
 
-from persistence.exceptions import ConfigurationError
-
 # Workers AI's error code for "daily free allocation of neurons used up".
 _QUOTA_EXCEEDED_CODE = 3036
 
@@ -37,58 +35,13 @@ class Embedder(Protocol):
         ...
 
 
-class SentenceTransformerEmbedder:
-    """Embedder backed by a sentence-transformers model, encoding in batches."""
-
-    def __init__(self, model_name: str, dimension: int, batch_size: int = 16) -> None:
-        """Load the model and check it produces vectors of the configured size.
-
-        Args:
-            model_name: Hugging Face model name (e.g. "BAAI/bge-m3").
-            dimension: Expected vector size (EMBEDDING_DIM), which must match
-                the vector column created by the migrations.
-            batch_size: Texts encoded per forward pass; bounds memory use.
-
-        Raises:
-            ConfigurationError: if the model's dimension differs from `dimension`.
-        """
-        from sentence_transformers import SentenceTransformer
-
-        self.model_name = model_name
-        self._batch_size = batch_size
-        self._model = SentenceTransformer(model_name)
-        model_dimension = self._model.get_embedding_dimension()
-        if model_dimension != dimension:
-            raise ConfigurationError(
-                f"EMBEDDING_DIM={dimension} but {model_name} produces "
-                f"{model_dimension}-dim vectors"
-            )
-
-    def embed(self, texts: Sequence[str]) -> list[list[float]]:
-        """Encode texts in batches into L2-normalised vectors.
-
-        Args:
-            texts: Texts to embed.
-
-        Returns:
-            One vector per text, in the same order.
-        """
-        if not texts:
-            return []
-        vectors = self._model.encode(
-            list(texts),
-            batch_size=self._batch_size,
-            normalize_embeddings=True,
-            convert_to_numpy=True,
-        )
-        return vectors.tolist()
-
-
 class CloudflareEmbedder:
     """Embedder calling Cloudflare Workers AI's hosted bge-m3 over REST (ADR 0003).
 
-    Reports the local model's name, `BAAI/bge-m3`, so its query vectors are
-    compared with the chunks embedded locally at indexing.
+    Embeds both chunks at indexing and queries. Reports `BAAI/bge-m3`, the
+    model name every stored chunk carries, including those embedded locally
+    before indexing moved to Cloudflare: the vector check in issue 01 found
+    cosine similarity 1.000 with them.
     """
 
     model_name = "BAAI/bge-m3"
@@ -101,6 +54,7 @@ class CloudflareEmbedder:
         dimension: int = 1024,
         session: Any = None,
         timeout: float = 30,
+        batch_size: int = 50,
     ) -> None:
         """Configure the embedder; no request is sent until embed().
 
@@ -111,6 +65,8 @@ class CloudflareEmbedder:
             session: Object with a requests-style post(); a new
                 requests.Session when omitted.
             timeout: Seconds to wait for each request.
+            batch_size: Texts sent per request. 50 chunks of at most 512
+                tokens stay well inside bge-m3's 60,000-token request window.
         """
         self._url = (
             f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{self._MODEL}"
@@ -119,9 +75,10 @@ class CloudflareEmbedder:
         self._dimension = dimension
         self._session = session if session is not None else requests.Session()
         self._timeout = timeout
+        self._batch_size = batch_size
 
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
-        """Embed texts into L2-normalised vectors, like the stored ones.
+        """Embed texts into L2-normalised vectors, one request per batch.
 
         Args:
             texts: Texts to embed.
@@ -134,8 +91,12 @@ class CloudflareEmbedder:
             EmbeddingError: if the request fails, Cloudflare answers with an
                 error, or the vectors are not of the configured size.
         """
-        if not texts:
-            return []
+        vectors: list[list[float]] = []
+        for start in range(0, len(texts), self._batch_size):
+            vectors.extend(self._embed_batch(texts[start : start + self._batch_size]))
+        return vectors
+
+    def _embed_batch(self, texts: Sequence[str]) -> list[list[float]]:
         try:
             response = self._session.post(
                 self._url,

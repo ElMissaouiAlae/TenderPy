@@ -13,6 +13,7 @@ CONTEXT = {
     "s3BucketName": "tenderpy-dce-archives",
     "s3Region": "eu-west-3",
     "alertEmail": "ops@example.com",
+    "cloudflareAccountId": "cf-account-123",
     "pipelineScheduleEnabled": True,
 }
 
@@ -97,14 +98,31 @@ def _environment(template: Template) -> dict[str, str]:
     }
 
 
-def test_db_url_comes_from_the_secret_and_never_a_plain_env_var(template):
-    container = _pipeline_container(template)
+def _secrets(template: Template) -> dict[str, str]:
+    return {
+        secret["Name"]: str(secret["ValueFrom"])
+        for secret in _pipeline_container(template)["Secrets"]
+    }
 
-    (secret,) = container["Secrets"]
-    assert secret["Name"] == "DB_URL"
-    assert "tenderpy/db-url" in str(secret["ValueFrom"])
-    env_names = {var["Name"] for var in container.get("Environment", [])}
-    assert "DB_URL" not in env_names
+
+def test_db_url_comes_from_the_secret_and_never_a_plain_env_var(template):
+    assert "tenderpy/db-url" in _secrets(template)["DB_URL"]
+    assert "DB_URL" not in _environment(template)
+
+
+def test_chunks_are_embedded_with_the_cloudflare_account_and_token_secret(template):
+    # Indexing embeds through Cloudflare Workers AI (ADR 0003).
+    secrets = _secrets(template)
+    assert set(secrets) == {"DB_URL", "CLOUDFLARE_API_TOKEN"}
+    assert "tenderpy/cloudflare-api-token" in secrets["CLOUDFLARE_API_TOKEN"]
+    environment = _environment(template)
+    assert environment["CLOUDFLARE_ACCOUNT_ID"] == "cf-account-123"
+    assert "CLOUDFLARE_API_TOKEN" not in environment
+
+
+def test_missing_cloudflare_account_is_reported(tmp_path):
+    with pytest.raises(ValueError, match="cloudflareAccountId"):
+        _synth(tmp_path, without=("cloudflareAccountId",))
 
 
 def test_bucket_and_region_are_plain_env_vars(template):

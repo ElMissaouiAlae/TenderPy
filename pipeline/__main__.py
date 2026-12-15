@@ -16,7 +16,7 @@ from discovery.orchestrator import DiscoveryOrchestrator
 from discovery.parser import SearchCriteria
 from downloader import TenderDownloader
 from indexing.chunker import DoclingChunker
-from indexing.embedder import SentenceTransformerEmbedder
+from indexing.embedder import CloudflareEmbedder
 from indexing.pipeline import IndexingPipeline
 from indexing.vector_store import PgVectorStore
 from persistence import Database, Settings, TenderRepository
@@ -31,6 +31,7 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 
     settings = Settings.from_env()
+    account_id, api_token = settings.require_cloudflare()
 
     def clock() -> datetime:
         return datetime.now(UTC)
@@ -60,9 +61,7 @@ def main() -> int:
                 repository=repository,
                 document_storage=document_storage,
                 chunker=DoclingChunker(tokenizer_model=settings.embedding_model),
-                embedder=SentenceTransformerEmbedder(
-                    settings.embedding_model, settings.embedding_dim
-                ),
+                embedder=CloudflareEmbedder(account_id, api_token, dimension=settings.embedding_dim),
                 vector_store=PgVectorStore(database),
                 clock=clock,
             )

@@ -28,7 +28,7 @@ On the tender detail page, a query box asks about that tender only. The API embe
 
 ## Implementation Decisions
 
-- **Embedding queries** (ADR 0003): a `CloudflareEmbedder` implements the existing `Embedder` interface, calling Workers AI `@cf/baai/bge-m3` over REST. Its `model_name` is `BAAI/bge-m3` and its vectors are L2-normalised like the stored ones. Configured by `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. Cloudflare only; no other provider is configured. The API uses it locally and in prod; indexing and the `retrieval` CLI keep the local model until issue 04.
+- **Embedding queries** (ADR 0003): a `CloudflareEmbedder` implements the existing `Embedder` interface, calling Workers AI `@cf/baai/bge-m3` over REST. Its `model_name` is `BAAI/bge-m3` and its vectors are L2-normalised like the stored ones. Configured by `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. Cloudflare only; no other provider is configured. The API uses it locally and in prod. Indexing and the `retrieval` CLI moved to it too in issue 04.
 - **Vector check**: a one-off script (not a test, not an eval) embeds about 10 stored chunks' texts through Cloudflare and checks cosine similarity ≥ 0.99 with their stored vectors. The API doesn't ship on Cloudflare embeddings until it passes. The chunks were embedded from contextualized text, so the script must embed exactly the text that was embedded at indexing.
 - **Retrieval**: the existing `Retriever.retrieve(query, top_k=8, tender)`, always scoped to one tender. Unscoped queries aren't exposed.
 - **Generator**: a `Generator` interface, `generate(query, search_hits) -> Answer`. The Bedrock implementation calls Claude Haiku 4.5 with a model ID from config (`BEDROCK_MODEL_ID`, which may need to be a cross-region inference profile) and region from config. The prompt numbers the search hits 1..n (heading path, then chunk text), allows only facts from them, requires `[n]` citations, requires the query's language, and requires the not-found reply when they don't contain the answer. Answers aren't streamed.
@@ -56,4 +56,4 @@ On the tender detail page, a query box asks about that tender only. The API embe
 - Chat history, follow-ups and storing queries or answers.
 - Streaming.
 - Per-user or per-IP rate limits and authentication.
-- Moving indexing to Cloudflare (issue 04, a separate decision gate).
+- Moving indexing to Cloudflare (issue 04, a separate decision gate, since done).
