@@ -772,8 +772,8 @@ def test_parse_reads_typed_dates_from_real_page_chunk():
         datetime(2026, 10, 7, 14, 0, tzinfo=CASABLANCA),
         datetime(2026, 10, 7, 11, 0, tzinfo=CASABLANCA),
     ]
-    # Morocco is on UTC+1 outside Ramadan.
-    assert page.tenders[0].deadline.utcoffset() == timedelta(hours=1)
+    # Same wall time is not enough: the deadline must carry Morocco's timezone.
+    assert page.tenders[0].deadline.tzinfo == CASABLANCA
 
 
 def _row_html(publication_date: str, deadline: str) -> str:

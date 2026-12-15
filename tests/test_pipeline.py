@@ -16,7 +16,8 @@ from persistence.models import (
 from pipeline.run import run
 
 # 23:30 UTC on 2 December is already 3 December in Morocco (UTC+1).
-NOW = datetime(2026, 12, 2, 23, 30, tzinfo=UTC)
+# Already 3 July in Morocco, which was on UTC+1 until 20 September 2026.
+NOW = datetime(2026, 7, 2, 23, 30, tzinfo=UTC)
 
 
 class TickingClock:
@@ -235,8 +236,8 @@ def test_the_crawl_run_searches_the_window_in_moroccan_dates_and_indexing_gets_t
     run_pipeline(repository, discovery, indexing=indexing, crawl_window_days=3, index_limit=2)
 
     [criteria] = discovery.criteria
-    assert criteria.publication_date_from == date(2026, 12, 1)
-    assert criteria.publication_date_to == date(2026, 12, 3)
+    assert criteria.publication_date_from == date(2026, 7, 1)
+    assert criteria.publication_date_to == date(2026, 7, 3)
     assert indexing.limits == [2]
 
 
@@ -322,5 +323,5 @@ def test_indexing_stops_at_the_time_budget_counted_from_the_run_start(caplog):
         )
 
     # The run reads the clock first, when it starts.
-    assert indexing.budget_ends == [datetime(2026, 12, 3, 1, 0, tzinfo=UTC)]
+    assert indexing.budget_ends == [datetime(2026, 7, 3, 1, 0, tzinfo=UTC)]
     assert " not_reached_by_time_budget=4 " in caplog.records[-1].getMessage()
