@@ -190,13 +190,15 @@ def test_api_can_invoke_only_the_configured_model_in_its_region(tmp_path):
 
 
 def test_load_balancer_checks_the_api_is_up_even_while_the_database_is_down(template):
-    # /health answers 503 when the database is unreachable. Treating that as
-    # unhealthy would make ECS replace a working API during a database outage.
+    # /health answers 503 when the database is unreachable, and a load
+    # balancer only accepts 200-499 as healthy codes. /live answers 200
+    # whenever the API is up, so ECS never replaces a working API during a
+    # database outage.
     template.has_resource_properties(
         "AWS::ElasticLoadBalancingV2::TargetGroup",
         {
-            "HealthCheckPath": "/health",
-            "Matcher": {"HttpCode": "200,503"},
+            "HealthCheckPath": "/live",
+            "Matcher": {"HttpCode": "200"},
             "Port": 8000,
         },
     )

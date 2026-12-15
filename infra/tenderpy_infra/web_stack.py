@@ -223,11 +223,12 @@ class WebStack(Stack):
             targets=[service],
             deregistration_delay=Duration.seconds(30),
             health_check=elbv2.HealthCheck(
-                path="/health",
-                # /health answers 503 while the database is unreachable. The
-                # API itself is up, and replacing it wouldn't help, so both
-                # count as healthy here; /health still reports the outage.
-                healthy_http_codes="200,503",
+                # /live, not /health: /health answers 503 while the database
+                # is unreachable, which a load balancer can't accept as
+                # healthy (only 200-499), and replacing a working API
+                # wouldn't help. /health still reports the outage.
+                path="/live",
+                healthy_http_codes="200",
                 interval=Duration.seconds(30),
             ),
         )
