@@ -8,9 +8,9 @@
 
 - [x] `GET /tenders` accepts a repeatable `category` parameter, limited to Travaux, Services and Fournitures; any other value gives 422
 - [x] The tender lookup's list method takes one filter value object (categories now; locations and publication date bounds added by tickets 02 and 03) next to `closing_soon_at`; an empty filter returns every tender, so existing behaviour is unchanged
-- [ ] The Postgres lookup matches category ignoring case and surrounding spacing; several categories combine with OR; the filter combines with closing soon and keeps each mode's ordering
+- [x] The Postgres lookup matches category ignoring case and surrounding spacing; several categories combine with OR; the filter combines with closing soon and keeps each mode's ordering
 - [x] API tests: repeated `category` reaches the lookup as one filter; `closing_soon` still applies alongside it; an unknown category gives 422; no parameters gives an empty filter
-- [ ] Integration tests against real Postgres: OR across categories, case-insensitive matching, combination with closing soon
+- [x] Integration tests against real Postgres: OR across categories, case-insensitive matching, combination with closing soon
 - [x] The UI client sends the categories, and its category list mirrors the API's
 - [x] The filter bar replaces the toolbar: a Category disclosure button opening a checkbox list, labelled with the picked values ("Category: Travaux, Services"), or a count past two; "Closing soon" toggle; "Clear filters" link that resets every filter
 - [x] Filters are read from and written to the URL; any filter change drops `page`
@@ -26,3 +26,5 @@
 - The operator's own browser check.
 
 Automated browser check in headless Chrome, with the real API over made-up in-memory tenders: filtering, label and count past two, page dropped on filter change and kept by the pager, back/forward/reload, Clear filters, empty-list message, keyboard (open, tick, Escape returns focus to the button), and no horizontal overflow at 375px all behaved as specified. Category values in the URL that the API doesn't know are ignored by the page.
+
+**2026-12-15, Postgres integration test (agent).** `test_tender_list_filters` and `test_tender_lookup` pass against a throwaway local Postgres with every migration applied (not the database in `.env`). Only the operator's browser check is still open.
