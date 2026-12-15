@@ -1,8 +1,9 @@
-"""CDK app: the daily pipeline and the dashboard. Run through the CDK CLI from infra/: see README.md."""
+"""CDK app: the daily pipeline, the dashboard and the role GitHub deploys them with. Run through the CDK CLI from infra/: see README.md."""
 
 import os
 
 from aws_cdk import App, Environment
+from tenderpy_infra.github_deploy_stack import GithubDeployStack
 from tenderpy_infra.pipeline_stack import PipelineStack
 from tenderpy_infra.web_stack import WebStack
 
@@ -15,9 +16,10 @@ if not account or not region:
     )
 
 app = App()
-# Both stacks look up the default VPC, which needs a concrete account and
+# The first two stacks look up the default VPC, which needs a concrete account and
 # region: the CDK CLI sets these from your AWS profile.
 env = Environment(account=account, region=region)
 PipelineStack(app, "TenderPyPipeline", env=env)
 WebStack(app, "TenderPyWeb", env=env)
+GithubDeployStack(app, "TenderPyGithubDeploy", env=env)
 app.synth()

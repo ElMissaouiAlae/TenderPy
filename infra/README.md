@@ -1,9 +1,10 @@
 # TenderPy on AWS
 
-AWS CDK (Python) for two stacks, deployed separately:
+AWS CDK (Python) for two stacks, deployed by GitHub Actions on every push to `master` (see [Automatic deploys](#automatic-deploys)) or by hand, plus a small one that gives GitHub the role to do it:
 
 - **`TenderPyPipeline`**: the daily pipeline. One Fargate task that runs `python -m pipeline` every day at 02:00 Africa/Casablanca, with logs in CloudWatch for 30 days and an email when a run crashes. The schedule can be paused while everything else stays deployed: see [Pausing and resuming the daily pipeline](#pausing-and-resuming-the-daily-pipeline). See `.scratch/daily-pipeline/spec.md` and `docs/adr/0002-scheduled-pipeline-on-fargate.md`.
 - **`TenderPyWeb`**: the dashboard. The API on Fargate behind a load balancer, the UI in S3, both behind one CloudFront URL. See [The dashboard](#the-dashboard-tenderpyweb) below.
+- **`TenderPyGithubDeploy`**: the IAM role the deploy workflow assumes. Deployed once, by hand.
 
 `cdk deploy` builds each stack's image (the root `Dockerfile` for the pipeline, `Dockerfile.api` for the API) and pushes it to ECR, so Docker must be running. Images are built for x86_64.
 
@@ -90,13 +91,32 @@ npx aws-cdk@2 bootstrap                  # once per account and region
 npx aws-cdk@2 deploy TenderPyPipeline
 ```
 
-Always name the stack: `deploy` on its own refuses to pick one now that there are two.
+Always name the stack: `deploy` on its own refuses to pick one now that there are several.
 
 Every stack in the app is synthesized on each deploy, so all the context values above must be set even when you deploy only one of them.
 
 The first deploy looks up the default VPC and caches it in `cdk.context.json`. Commit that file so later synths give the same result.
 
 After the first deploy, AWS sends a confirmation email to `alertEmail`. No alert arrives until you click the link in it.
+
+## Automatic deploys
+
+`.github/workflows/deploy.yml` runs on every push to `master`, unless only docs, evals or `.scratch/` changed. It runs the tests, then deploys `TenderPyPipeline` and `TenderPyWeb`. On a pull request it only runs the tests. Images and UI builds that are already published are skipped. Start it by hand from `master` with `gh workflow run deploy.yml`.
+
+**Set up once**, before the workflow first reaches `master`. From `infra/`:
+
+```sh
+npx aws-cdk@2 deploy TenderPyGithubDeploy   # prints DeployRoleArn
+gh secret set AWS_DEPLOY_ROLE_ARN           # each one prompts for the value
+gh secret set S3_BUCKET_NAME
+gh secret set ALERT_EMAIL
+gh secret set CLOUDFLARE_ACCOUNT_ID
+```
+
+- **No AWS keys in GitHub.** The workflow assumes a role with a short-lived OIDC token. The role trusts only this repo's `master` branch, so anyone who can push to `master` can deploy.
+- **Context values.** The repo is public, so the identifying values in step 2 come from the GitHub secrets above. The others are in the workflow file. `pipelineScheduleEnabled` and `pipelineSettings` come from the committed `cdk.json`. If you change any other value in your local `cdk.json`, change it in the workflow or the secret too, or the next push undoes it.
+- **No approval prompt.** A deploy from your machine asks before widening IAM permissions; the workflow doesn't. Review those changes in the pull request.
+- **Migrations are not run.** If a change needs one, run `uv run alembic upgrade head` yourself, before merging when the new code depends on it.
 
 ## Run a task on demand
 
@@ -118,7 +138,7 @@ Follow the logs with `aws logs tail <LogGroupName> --follow`.
 
 The schedule is paused for now (`pipelineScheduleEnabled` is `false` in `cdk.json`): the project doesn't need new tenders every day, and each run costs Fargate time, S3 storage and database growth. Paused, `DailySchedule` is deployed in the disabled state. The task definition, image, secrets, logs and failure email all stay deployed, so a run can still be started at any time.
 
-- **Resume:** set `"pipelineScheduleEnabled": true` in `cdk.json`, then `npx aws-cdk@2 deploy TenderPyPipeline`. The next run is at 02:00 Africa/Casablanca.
+- **Resume:** set `"pipelineScheduleEnabled": true` in `cdk.json`, then push it to `master` or run `npx aws-cdk@2 deploy TenderPyPipeline`. The next run is at 02:00 Africa/Casablanca.
 - **Pause again:** set it back to `false` and deploy again.
 - **One run while paused:** use the `aws ecs run-task` command in [Run a task on demand](#run-a-task-on-demand). The failure email still applies to that run.
 
@@ -157,7 +177,7 @@ The first deploy takes 10–15 minutes, mostly CloudFront. It prints `WebUrl`, t
 
 The first deploy also looks up CloudFront's prefix list and caches it in `cdk.context.json`. Commit that file.
 
-To ship a new version of the API or the UI, deploy `TenderPyWeb` again from an up-to-date `master`. Deploying it never changes the pipeline stack, and the other way round.
+A push to `master` ships a new version of the API or the UI (see [Automatic deploys](#automatic-deploys)). To do it by hand, deploy `TenderPyWeb` again from an up-to-date `master`. Deploying it never changes the pipeline stack, and the other way round.
 
 ### When something's wrong
 
