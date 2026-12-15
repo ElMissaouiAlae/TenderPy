@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
+from enum import StrEnum
 from typing import Protocol
 
-from sqlalchemy import exists, false, func, select
+from sqlalchemy import ColumnElement, exists, false, func, select
 
 from persistence.database import Database
 from persistence.exceptions import RepositoryError
@@ -29,6 +30,41 @@ def _select_with_dce_archive_flag():
         TenderRecord,
         func.coalesce(has_dce_archive(), false()).label("has_dce_archive"),
     )
+
+
+class Category(StrEnum):
+    """The categories tenders can be filtered by, in their display spelling."""
+
+    TRAVAUX = "Travaux"
+    SERVICES = "Services"
+    FOURNITURES = "Fournitures"
+
+
+@dataclass(frozen=True)
+class TenderFilter:
+    """Which tenders a list is narrowed to. An empty filter keeps every tender.
+
+    Values inside one attribute combine with OR, the attributes with AND.
+
+    Attributes:
+        categories: Keep only tenders in any of these categories; empty
+            keeps every category, and tenders without one.
+    """
+
+    categories: tuple[Category, ...] = ()
+
+    def conditions(self) -> list[ColumnElement[bool]]:
+        """SQL conditions selecting the tenders this filter keeps."""
+        conditions: list[ColumnElement[bool]] = []
+        if self.categories:
+            # Stored as the source platform spells it, so compare without
+            # case or surrounding spacing.
+            stored = func.lower(func.trim(TenderRecord.category))
+            conditions.append(stored.in_([category.lower() for category in self.categories]))
+        return conditions
+
+
+EVERY_TENDER = TenderFilter()
 
 
 @dataclass(frozen=True)
@@ -92,7 +128,11 @@ class TenderLookup(Protocol):
     """Read-only access to every discovered tender, whatever its status."""
 
     def list_tenders(
-        self, limit: int, offset: int, closing_soon_at: datetime | None = None
+        self,
+        limit: int,
+        offset: int,
+        closing_soon_at: datetime | None = None,
+        tender_filter: TenderFilter = EVERY_TENDER,
     ) -> list[TenderSummary]:
         """Return a page of tenders.
 
@@ -101,6 +141,7 @@ class TenderLookup(Protocol):
             offset: Number of tenders to skip.
             closing_soon_at: When given, the current time: only open tenders
                 closing within 14 days of it are returned.
+            tender_filter: Narrows the list further; empty by default.
 
         Returns:
             Tender summaries, newest publication first, then by id; or, with
@@ -130,7 +171,11 @@ class PostgresTenderLookup:
         self._database = database
 
     def list_tenders(
-        self, limit: int, offset: int, closing_soon_at: datetime | None = None
+        self,
+        limit: int,
+        offset: int,
+        closing_soon_at: datetime | None = None,
+        tender_filter: TenderFilter = EVERY_TENDER,
     ) -> list[TenderSummary]:
         """Return a page of tenders, in every status.
 
@@ -141,6 +186,7 @@ class PostgresTenderLookup:
             offset: Number of tenders to skip.
             closing_soon_at: When given, the current time: only open tenders
                 closing within 14 days of it are returned.
+            tender_filter: Narrows the list further; empty by default.
 
         Returns:
             Tender summaries, newest publication first, then by id; or, with
@@ -151,7 +197,7 @@ class PostgresTenderLookup:
         """
         try:
             with self._database.session() as session:
-                stmt = _select_with_dce_archive_flag()
+                stmt = _select_with_dce_archive_flag().where(*tender_filter.conditions())
                 if closing_soon_at is None:
                     stmt = stmt.order_by(
                         TenderRecord.publication_date.desc().nulls_last(), TenderRecord.id

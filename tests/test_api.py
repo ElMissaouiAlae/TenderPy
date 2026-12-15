@@ -36,20 +36,37 @@ from persistence.insights import (
     TopDimension,
     TopValue,
 )
-from persistence.tender_lookup import TenderDetail, TenderSummary
+from persistence.tender_lookup import (
+    EVERY_TENDER,
+    Category,
+    TenderDetail,
+    TenderFilter,
+    TenderSummary,
+)
 from retrieval.generator import Answer, GenerationError
 
 
 class InMemoryTenderLookup:
-    """Holds tenders: summaries in list order, details by id."""
+    """Holds tenders: summaries in list order, details by id.
+
+    Records the filter and closing-soon time of each listing instead of
+    applying them: filtering is tested against Postgres in
+    integration_tests/tender_lookup.py.
+    """
 
     def __init__(self, tenders: Sequence[TenderSummary], details: Sequence[TenderDetail]) -> None:
         self._tenders = list(tenders)
         self._details = {detail.id: detail for detail in details}
+        self.listings: list[tuple[TenderFilter, datetime | None]] = []
 
     def list_tenders(
-        self, limit: int, offset: int, closing_soon_at: datetime | None = None
+        self,
+        limit: int,
+        offset: int,
+        closing_soon_at: datetime | None = None,
+        tender_filter: TenderFilter = EVERY_TENDER,
     ) -> list[TenderSummary]:
+        self.listings.append((tender_filter, closing_soon_at))
         return self._tenders[offset : offset + limit]
 
     def get_tender(self, id: int) -> TenderDetail | None:
@@ -185,9 +202,10 @@ def make_client(tmp_path):
         retriever: FakeRetriever | None = None,
         generator: FakeGenerator | None = None,
         clock: SettableClock | None = None,
+        tender_lookup: InMemoryTenderLookup | None = None,
     ) -> TestClient:
         app = create_app(
-            tender_lookup=InMemoryTenderLookup(tenders, details),
+            tender_lookup=tender_lookup or InMemoryTenderLookup(tenders, details),
             insights=NoInsights(),
             document_storage=LocalDocumentStorage(tmp_path),
             database_probe=FakeDatabaseProbe(database_health),
@@ -268,6 +286,48 @@ def test_list_rejects_out_of_range_paging(make_client, params):
     response = client.get("/tenders", params=params)
 
     assert response.status_code == 422
+
+
+def test_list_without_filters_asks_for_every_tender(make_client):
+    lookup = InMemoryTenderLookup([], [])
+    client = make_client(tender_lookup=lookup)
+
+    response = client.get("/tenders")
+
+    assert response.status_code == 200
+    assert lookup.listings == [(TenderFilter(), None)]
+
+
+def test_list_passes_repeated_categories_as_one_filter(make_client):
+    lookup = InMemoryTenderLookup([], [])
+    client = make_client(tender_lookup=lookup)
+
+    response = client.get("/tenders", params={"category": ["Travaux", "Services"]})
+
+    assert response.status_code == 200
+    assert lookup.listings == [(TenderFilter(categories=(Category.TRAVAUX, Category.SERVICES)), None)]
+
+
+def test_list_applies_closing_soon_alongside_categories(make_client):
+    now = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
+    lookup = InMemoryTenderLookup([], [])
+    client = make_client(tender_lookup=lookup, clock=SettableClock(now))
+
+    response = client.get("/tenders", params={"category": "Fournitures", "closing_soon": True})
+
+    assert response.status_code == 200
+    assert lookup.listings == [(TenderFilter(categories=(Category.FOURNITURES,)), now)]
+
+
+@pytest.mark.parametrize("category", ["Plomberie", "travaux", ""])
+def test_list_rejects_an_unknown_category(make_client, category):
+    lookup = InMemoryTenderLookup([], [])
+    client = make_client(tender_lookup=lookup)
+
+    response = client.get("/tenders", params={"category": ["Travaux", category]})
+
+    assert response.status_code == 422
+    assert lookup.listings == []
 
 
 def test_detail_returns_the_detail_fields_only(make_client):

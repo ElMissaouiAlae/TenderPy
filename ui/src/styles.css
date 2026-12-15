@@ -431,7 +431,7 @@ a {
   color: var(--warning);
 }
 
-/* The list's description with its filter on the right. */
+/* A page's description with its filter on the right. */
 .page__toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -498,6 +498,78 @@ a {
 
 .filter-toggle[aria-pressed="true"]:hover {
   background: var(--accent-hover);
+}
+
+/* The filters above the tenders table, wrapping when narrow. */
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.filter-bar__clear {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target-size);
+  padding: 0 var(--space-2);
+  font-size: var(--text-body-2);
+  font-weight: 500;
+}
+
+/* A filter button opening a checkbox list. */
+.multi-select {
+  position: relative;
+}
+
+.multi-select__button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.multi-select__button[data-active="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.multi-select__panel {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  left: 0;
+  /* Above the table's row links and buttons, below the phone drawer. */
+  z-index: 5;
+  min-width: 100%;
+  margin: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.multi-select__option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--target-size);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-control);
+  font-size: var(--text-body-2);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.multi-select__option:hover {
+  background: var(--accent-soft);
+}
+
+.multi-select__option input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
 }
 
 /* Insights: closing-soon tenders grouped by time left. */

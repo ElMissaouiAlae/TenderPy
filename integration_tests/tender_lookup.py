@@ -1,6 +1,6 @@
 """Test PostgresTenderLookup against a real Postgres database."""
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import delete, select, update
 
@@ -9,7 +9,7 @@ from core.models import Tender
 from indexing.models import Chunk, DceFile, DceFileStatus
 from indexing.vector_store import PgVectorStore
 from persistence import Database, Settings, TenderRecord, TenderRepository, TenderStatus
-from persistence.tender_lookup import PostgresTenderLookup
+from persistence.tender_lookup import Category, PostgresTenderLookup, TenderFilter
 
 from .config import logger
 
@@ -188,6 +188,110 @@ def test_tender_lookup():
             raise AssertionError(f"Expected searchable {expected_searchable}, got {searchable}")
 
         logger.info("Tender lookup verified successfully")
+    finally:
+        if database is not None:
+            with database.session() as session:
+                session.execute(
+                    delete(TenderRecord).where(
+                        TenderRecord.organization_acronym == ORGANIZATION_ACRONYM
+                    )
+                )
+            database.close()
+
+
+# Far enough in the future that no real tender closes near it.
+FILTER_NOW = datetime(2040, 3, 10, 12, 0, tzinfo=UTC)
+
+# (suffix, stored category, publication date, deadline), saved in this order so
+# ids follow neither publication dates nor deadlines.
+FILTER_CASES = [
+    ("SERVICES", "Services", date(2040, 3, 1), FILTER_NOW + timedelta(days=9)),
+    ("TRAVAUX-LATE", "Travaux", date(2040, 3, 4), FILTER_NOW + timedelta(days=30)),
+    ("TRAVAUX-UPPER", "TRAVAUX", date(2040, 3, 2), FILTER_NOW + timedelta(days=5)),
+    ("TRAVAUX-SPACED", "  travaux ", date(2040, 3, 3), FILTER_NOW + timedelta(days=7)),
+    ("FOURNITURES", "Fournitures", date(2040, 3, 5), FILTER_NOW + timedelta(days=2)),
+    ("OTHER", "Travaux divers", date(2040, 3, 6), FILTER_NOW + timedelta(days=1)),
+    ("NO-CATEGORY", None, date(2040, 3, 7), FILTER_NOW + timedelta(days=3)),
+]
+
+
+def test_tender_list_filters():
+    """Test which tenders list_tenders returns for a filter, and in what order.
+
+    Raises on any failure instead of swallowing it - callers must not treat
+    a caught exception here as a passing run.
+    """
+    logger.info("\n" + "=" * 60)
+    logger.info("TEST: Tender list filters (persists to Postgres)")
+    logger.info("=" * 60)
+
+    prefix = f"FILTER-{datetime.now(UTC).strftime('%Y%m%d%H%M%S%f')}-"
+
+    database = None
+    try:
+        database = Database(Settings.from_env())
+        repository = TenderRepository(database)
+        lookup = PostgresTenderLookup(database)
+        for suffix, category, publication_date, deadline in FILTER_CASES:
+            repository.save(
+                Tender(
+                    tender_id=prefix + suffix,
+                    organization_acronym=ORGANIZATION_ACRONYM,
+                    reference_number=prefix + suffix,
+                    category=category,
+                    publication_date=publication_date,
+                    deadline=deadline,
+                )
+            )
+
+        def check(description, tender_filter, expected, closing_soon_at=None):
+            summaries = lookup.list_tenders(
+                limit=1_000_000,
+                offset=0,
+                closing_soon_at=closing_soon_at,
+                tender_filter=tender_filter,
+            )
+            listed = [
+                (summary.reference_number or "").removeprefix(prefix)
+                for summary in summaries
+                if (summary.reference_number or "").startswith(prefix)
+            ]
+            logger.info(f"{description}: {listed}")
+            if listed != expected:
+                raise AssertionError(f"{description}: expected {expected}, got {listed}")
+
+        travaux = TenderFilter(categories=(Category.TRAVAUX,))
+        check(
+            "No filter returns every tender, newest first",
+            TenderFilter(),
+            [
+                "NO-CATEGORY",
+                "OTHER",
+                "FOURNITURES",
+                "TRAVAUX-LATE",
+                "TRAVAUX-SPACED",
+                "TRAVAUX-UPPER",
+                "SERVICES",
+            ],
+        )
+        check(
+            "One category, ignoring case and surrounding spacing",
+            travaux,
+            ["TRAVAUX-LATE", "TRAVAUX-SPACED", "TRAVAUX-UPPER"],
+        )
+        check(
+            "Several categories combine with OR",
+            TenderFilter(categories=(Category.SERVICES, Category.FOURNITURES)),
+            ["FOURNITURES", "SERVICES"],
+        )
+        check(
+            "Category combines with closing soon, nearest deadline first",
+            travaux,
+            ["TRAVAUX-UPPER", "TRAVAUX-SPACED"],
+            closing_soon_at=FILTER_NOW,
+        )
+
+        logger.info("Tender list filters verified successfully")
     finally:
         if database is not None:
             with database.session() as session:
