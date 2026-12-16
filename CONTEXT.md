@@ -30,6 +30,13 @@ _Avoid_: buyer (on its own), acheteur
 **Organisation**:
 The parent body (ministry, agency, local authority) that one or more public buyers belong to. On the source platform it is identified by an opaque code.
 
+**Location**:
+The place a tender will be carried out, as shown on the source platform: usually a city or province. A tender has one location: the first one the platform shows.
+_Avoid_: region (Morocco's 12 regions are a different, larger unit that tenders are not tagged with)
+
+**Nationwide tender**:
+A tender whose location is the whole country (`MAROC` on the source platform) rather than one place. Filtering by a city does not return it.
+
 **Closing soon**:
 An open tender whose deadline falls within the next 14 days, grouped as less than 3 days, 3–7 days or 7–14 days left.
 

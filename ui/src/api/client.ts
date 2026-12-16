@@ -6,6 +6,50 @@ const API_BASE = "/api";
 // Mirrors MAX_LIST_LIMIT in api/app.py.
 export const MAX_LIST_LIMIT = 200;
 
+// The categories tenders can be filtered by.
+// Mirrors Category in persistence/tender_lookup.py.
+export const CATEGORIES = ["Travaux", "Services", "Fournitures"] as const;
+export type Category = (typeof CATEGORIES)[number];
+
+// The cities tenders can be filtered by: the 12 region capitals, then six
+// other large cities. Mirrors Location in persistence/tender_lookup.py.
+export const LOCATIONS = [
+  "Tanger",
+  "Oujda",
+  "Fès",
+  "Rabat",
+  "Béni Mellal",
+  "Casablanca",
+  "Marrakech",
+  "Errachidia",
+  "Agadir",
+  "Guelmim",
+  "Laâyoune",
+  "Dakhla",
+  "Meknès",
+  "Kénitra",
+  "Tétouan",
+  "El Jadida",
+  "Nador",
+  "Safi",
+] as const;
+export type Location = (typeof LOCATIONS)[number];
+
+// What the tender list is narrowed to. Filters combine with AND.
+export interface TenderFilter {
+  // Tenders in any of these; empty for every category.
+  categories: Category[];
+  // Tenders in any of these cities, which leaves out nationwide tenders;
+  // empty for every location.
+  locations: Location[];
+  // ISO dates, e.g. "2026-10-03", both included; null for no bound. Either
+  // one leaves out tenders without a publication date.
+  publishedFrom: string | null;
+  publishedTo: string | null;
+  // Only open tenders closing within 14 days, nearest deadline first.
+  closingSoon: boolean;
+}
+
 export interface TenderSummary {
   id: number;
   reference_number: string | null;
@@ -188,15 +232,19 @@ function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   return requestJson<T>(path, { signal });
 }
 
-// With closingSoon, only open tenders closing within 14 days, nearest
-// deadline first; otherwise every tender, newest publication first.
+// Newest publication first, or nearest deadline first with closingSoon.
 export function listTenders(
-  { limit, offset, closingSoon }: { limit?: number; offset?: number; closingSoon?: boolean } = {},
+  { categories, locations, publishedFrom, publishedTo, closingSoon }: TenderFilter,
+  { limit, offset }: { limit?: number; offset?: number } = {},
   signal?: AbortSignal,
 ): Promise<TenderSummary[]> {
   const params = new URLSearchParams();
   if (limit !== undefined) params.set("limit", String(limit));
   if (offset !== undefined) params.set("offset", String(offset));
+  for (const category of categories) params.append("category", category);
+  for (const location of locations) params.append("location", location);
+  if (publishedFrom) params.set("published_from", publishedFrom);
+  if (publishedTo) params.set("published_to", publishedTo);
   if (closingSoon) params.set("closing_soon", "true");
   const query = params.size > 0 ? `?${params}` : "";
   return getJson<TenderSummary[]>(`/tenders${query}`, signal);
