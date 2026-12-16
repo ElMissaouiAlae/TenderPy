@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-human
+**Status:** done
 
 - [x] `GET /tenders` accepts a repeatable `category` parameter, limited to Travaux, Services and Fournitures; any other value gives 422
 - [x] The tender lookup's list method takes one filter value object (categories now; locations and publication date bounds added by tickets 02 and 03) next to `closing_soon_at`; an empty filter returns every tender, so existing behaviour is unchanged
@@ -16,7 +16,7 @@
 - [x] Filters are read from and written to the URL; any filter change drops `page`
 - [x] An empty filtered list says that no tender matches the filters
 - [x] The filter bar works by keyboard (open, tick, close with Escape) and wraps at phone width
-- [ ] Operator's browser check recorded in Comments: filtering, URL round-trip, back button, Clear filters, phone width
+- [x] Operator's browser check recorded in Comments: filtering, URL round-trip, back button, Clear filters, phone width
 
 ## Comments
 

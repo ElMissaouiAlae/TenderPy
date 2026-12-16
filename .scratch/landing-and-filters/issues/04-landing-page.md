@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-human
+**Status:** done
 
 - [x] `/` renders the landing page outside the app layout (no sidebar); `/tenders`, `/tenders/:id` and `/insights` are unchanged and still reachable directly
 - [x] Every "Try for free" is a plain link to `/tenders`; the page offers no sign-up, login, subscription or pricing
@@ -14,7 +14,7 @@
 - [x] No client logos, testimonials, pricing or blog
 - [x] Styling reuses the app's tokens and Inter font; the page reads well at desktop and phone width
 - [x] The sidebar's TenderPy brand links to `/`
-- [ ] Operator's browser check recorded in Comments: every section, both widths, "Try for free" lands on `/tenders`, sidebar brand returns to `/`
+- [x] Operator's browser check recorded in Comments: every section, both widths, "Try for free" lands on `/tenders`, sidebar brand returns to `/`
 
 ## Comments
 
