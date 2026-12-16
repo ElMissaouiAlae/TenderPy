@@ -330,6 +330,68 @@ def test_list_rejects_an_unknown_category(make_client, category):
     assert lookup.listings == []
 
 
+@pytest.mark.parametrize(
+    ("params", "expected"),
+    [
+        (
+            {"published_from": "2026-06-01", "published_to": "2026-06-30"},
+            TenderFilter(published_from=date(2026, 6, 1), published_to=date(2026, 6, 30)),
+        ),
+        ({"published_from": "2026-06-01"}, TenderFilter(published_from=date(2026, 6, 1))),
+        ({"published_to": "2026-06-30"}, TenderFilter(published_to=date(2026, 6, 30))),
+        (
+            {"published_from": "2026-06-01", "published_to": "2026-06-01"},
+            TenderFilter(published_from=date(2026, 6, 1), published_to=date(2026, 6, 1)),
+        ),
+    ],
+    ids=["both bounds", "from only", "to only", "a single day"],
+)
+def test_list_passes_the_publication_date_range_in_the_filter(make_client, params, expected):
+    lookup = InMemoryTenderLookup([], [])
+    client = make_client(tender_lookup=lookup)
+
+    response = client.get("/tenders", params=params)
+
+    assert response.status_code == 200
+    assert lookup.listings == [(expected, None)]
+
+
+def test_list_combines_the_publication_date_range_with_the_other_filters(make_client):
+    now = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
+    lookup = InMemoryTenderLookup([], [])
+    client = make_client(tender_lookup=lookup, clock=SettableClock(now))
+
+    response = client.get(
+        "/tenders",
+        params={"category": "Travaux", "published_from": "2026-06-01", "closing_soon": True},
+    )
+
+    assert response.status_code == 200
+    assert lookup.listings == [
+        (TenderFilter(categories=(Category.TRAVAUX,), published_from=date(2026, 6, 1)), now)
+    ]
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"published_from": "2026-06-02", "published_to": "2026-06-01"},
+        {"published_from": "01/06/2026"},
+        {"published_to": "2026-02-30"},
+        {"published_to": ""},
+    ],
+    ids=["from after to", "not an ISO date", "no such day", "empty"],
+)
+def test_list_rejects_an_invalid_publication_date_range(make_client, params):
+    lookup = InMemoryTenderLookup([], [])
+    client = make_client(tender_lookup=lookup)
+
+    response = client.get("/tenders", params=params)
+
+    assert response.status_code == 422
+    assert lookup.listings == []
+
+
 def test_detail_returns_the_detail_fields_only(make_client):
     client = make_client(details=[detail(3)])
 

@@ -6,13 +6,20 @@ import { DaysLeft } from "../components/DaysLeft";
 import { Deadline } from "../components/Deadline";
 import { orDash } from "../components/orDash";
 import { TenderFilterBar } from "../components/TenderFilterBar";
-import { isFiltered, readTenderFilter, writeTenderFilter } from "../tenderFilterParams";
+import {
+  isDateRangeReversed,
+  isFiltered,
+  readTenderFilter,
+  writeTenderFilter,
+} from "../tenderFilterParams";
 
 const PAGE_SIZE = 20;
 const MAX_OBJECT_LENGTH = 120;
 
 type State =
   | { kind: "loading" }
+  // The filter can't be searched with; the filter bar says why.
+  | { kind: "invalid-filter" }
   | { kind: "error" }
   | { kind: "loaded"; tenders: TenderSummary[] };
 
@@ -36,6 +43,10 @@ export function TenderListPage() {
   const [state, setState] = useState<State>({ kind: "loading" });
 
   useEffect(() => {
+    if (isDateRangeReversed(filter)) {
+      setState({ kind: "invalid-filter" });
+      return;
+    }
     const controller = new AbortController();
     setState({ kind: "loading" });
     listTenders(filter, { limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE }, controller.signal)
@@ -65,10 +76,13 @@ export function TenderListPage() {
       {/* The page title is the top bar's heading. */}
       <TenderFilterBar
         filter={filter}
-        onChange={(changed) => setSearchParams(writeTenderFilter(changed))}
+        onChange={(changed, options) => setSearchParams(writeTenderFilter(changed), options)}
       />
       <div className="card card--table">
         {state.kind === "loading" && <p className="card__message message">Loading tenders…</p>}
+        {state.kind === "invalid-filter" && (
+          <p className="card__message message">Correct the publication dates to see tenders.</p>
+        )}
         {state.kind === "error" && (
           <p className="card__message message message--error">
             Could not load tenders. Check that the API is running and try again.

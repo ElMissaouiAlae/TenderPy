@@ -15,6 +15,10 @@ export type Category = (typeof CATEGORIES)[number];
 export interface TenderFilter {
   // Tenders in any of these; empty for every category.
   categories: Category[];
+  // ISO dates, e.g. "2026-10-03", both included; null for no bound. Either
+  // one leaves out tenders without a publication date.
+  publishedFrom: string | null;
+  publishedTo: string | null;
   // Only open tenders closing within 14 days, nearest deadline first.
   closingSoon: boolean;
 }
@@ -203,7 +207,7 @@ function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
 
 // Newest publication first, or nearest deadline first with closingSoon.
 export function listTenders(
-  { categories, closingSoon }: TenderFilter,
+  { categories, publishedFrom, publishedTo, closingSoon }: TenderFilter,
   { limit, offset }: { limit?: number; offset?: number } = {},
   signal?: AbortSignal,
 ): Promise<TenderSummary[]> {
@@ -211,6 +215,8 @@ export function listTenders(
   if (limit !== undefined) params.set("limit", String(limit));
   if (offset !== undefined) params.set("offset", String(offset));
   for (const category of categories) params.append("category", category);
+  if (publishedFrom) params.set("published_from", publishedFrom);
+  if (publishedTo) params.set("published_to", publishedTo);
   if (closingSoon) params.set("closing_soon", "true");
   const query = params.size > 0 ? `?${params}` : "";
   return getJson<TenderSummary[]>(`/tenders${query}`, signal);

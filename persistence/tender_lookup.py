@@ -49,9 +49,14 @@ class TenderFilter:
     Attributes:
         categories: Keep only tenders in any of these categories; empty
             keeps every category, and tenders without one.
+        published_from: Keep only tenders published on this day or later.
+        published_to: Keep only tenders published on this day or earlier.
+            Either bound leaves out tenders without a publication date.
     """
 
     categories: tuple[Category, ...] = ()
+    published_from: date | None = None
+    published_to: date | None = None
 
     def conditions(self) -> list[ColumnElement[bool]]:
         """SQL conditions selecting the tenders this filter keeps."""
@@ -61,6 +66,11 @@ class TenderFilter:
             # case or surrounding spacing.
             stored = func.lower(func.trim(TenderRecord.category))
             conditions.append(stored.in_([category.lower() for category in self.categories]))
+        # A missing publication date compares as NULL, so either bound drops it.
+        if self.published_from is not None:
+            conditions.append(TenderRecord.publication_date >= self.published_from)
+        if self.published_to is not None:
+            conditions.append(TenderRecord.publication_date <= self.published_to)
         return conditions
 
 

@@ -1,6 +1,9 @@
+import { useId } from "react";
 import { Link } from "react-router";
 
 import { CATEGORIES, type TenderFilter } from "../api/client";
+import { isDateRangeReversed } from "../tenderFilterParams";
+import { DateInput } from "./DateInput";
 import { MultiSelect } from "./MultiSelect";
 
 // The filters above the tenders table.
@@ -9,10 +12,42 @@ export function TenderFilterBar({
   onChange,
 }: {
   filter: TenderFilter;
-  onChange: (filter: TenderFilter) => void;
+  // `replace` asks to overwrite the current history entry, not add one.
+  onChange: (filter: TenderFilter, options?: { replace: boolean }) => void;
 }) {
+  const rangeErrorId = useId();
+  const errorId = isDateRangeReversed(filter) ? rangeErrorId : undefined;
+
   return (
     <div className="filter-bar" role="group" aria-label="Filter tenders">
+      <div
+        className="date-range"
+        role="group"
+        aria-label="Publication date"
+        title="Publication date, both days included"
+      >
+        <div className="date-range__inputs">
+          <DateInput
+            label="From"
+            description="From publication date"
+            value={filter.publishedFrom}
+            errorId={errorId}
+            onChange={(publishedFrom, options) => onChange({ ...filter, publishedFrom }, options)}
+          />
+          <DateInput
+            label="To"
+            description="To publication date"
+            value={filter.publishedTo}
+            errorId={errorId}
+            onChange={(publishedTo, options) => onChange({ ...filter, publishedTo }, options)}
+          />
+        </div>
+        {errorId && (
+          <p id={errorId} className="date-range__error message--error" role="alert">
+            From must not be after To.
+          </p>
+        )}
+      </div>
       <MultiSelect
         name="Category"
         options={CATEGORIES}

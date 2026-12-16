@@ -205,6 +205,7 @@ FILTER_NOW = datetime(2040, 3, 10, 12, 0, tzinfo=UTC)
 # (suffix, stored category, publication date, deadline), saved in this order so
 # ids follow neither publication dates nor deadlines.
 FILTER_CASES = [
+    ("NO-DATE", "Travaux", None, FILTER_NOW + timedelta(days=4)),
     ("SERVICES", "Services", date(2040, 3, 1), FILTER_NOW + timedelta(days=9)),
     ("TRAVAUX-LATE", "Travaux", date(2040, 3, 4), FILTER_NOW + timedelta(days=30)),
     ("TRAVAUX-UPPER", "TRAVAUX", date(2040, 3, 2), FILTER_NOW + timedelta(days=5)),
@@ -272,12 +273,13 @@ def test_tender_list_filters():
                 "TRAVAUX-SPACED",
                 "TRAVAUX-UPPER",
                 "SERVICES",
+                "NO-DATE",
             ],
         )
         check(
             "One category, ignoring case and surrounding spacing",
             travaux,
-            ["TRAVAUX-LATE", "TRAVAUX-SPACED", "TRAVAUX-UPPER"],
+            ["TRAVAUX-LATE", "TRAVAUX-SPACED", "TRAVAUX-UPPER", "NO-DATE"],
         )
         check(
             "Several categories combine with OR",
@@ -287,7 +289,37 @@ def test_tender_list_filters():
         check(
             "Category combines with closing soon, nearest deadline first",
             travaux,
-            ["TRAVAUX-UPPER", "TRAVAUX-SPACED"],
+            ["NO-DATE", "TRAVAUX-UPPER", "TRAVAUX-SPACED"],
+            closing_soon_at=FILTER_NOW,
+        )
+        check(
+            "A publication date range includes both days",
+            TenderFilter(published_from=date(2040, 3, 2), published_to=date(2040, 3, 4)),
+            ["TRAVAUX-LATE", "TRAVAUX-SPACED", "TRAVAUX-UPPER"],
+        )
+        check(
+            "From alone has no end, and leaves out a tender without a publication date",
+            TenderFilter(published_from=date(2040, 3, 6)),
+            ["NO-CATEGORY", "OTHER"],
+        )
+        check(
+            "To alone has no start, and leaves out a tender without a publication date",
+            TenderFilter(published_to=date(2040, 3, 2)),
+            ["TRAVAUX-UPPER", "SERVICES"],
+        )
+        check(
+            "The range combines with category",
+            TenderFilter(categories=(Category.TRAVAUX,), published_from=date(2040, 3, 3)),
+            ["TRAVAUX-LATE", "TRAVAUX-SPACED"],
+        )
+        check(
+            "The range combines with category and closing soon, nearest deadline first",
+            TenderFilter(
+                categories=(Category.TRAVAUX, Category.SERVICES),
+                published_from=date(2040, 3, 1),
+                published_to=date(2040, 3, 3),
+            ),
+            ["TRAVAUX-UPPER", "TRAVAUX-SPACED", "SERVICES"],
             closing_soon_at=FILTER_NOW,
         )
 

@@ -286,17 +286,32 @@ def insights_filter_params(
 
 def tender_filter_params(
     category: Annotated[list[Category] | None, Query()] = None,
+    published_from: Annotated[date | None, Query()] = None,
+    published_to: Annotated[date | None, Query()] = None,
 ) -> TenderFilter:
     """The filter narrowing the tender list.
 
     Args:
         category: Repeatable: keep tenders in any of these categories; an
             unknown value is rejected with 422.
+        published_from: Keep tenders published on this day or later.
+        published_to: Keep tenders published on this day or earlier.
 
     Returns:
         The filter the tender lookup applies.
+
+    Raises:
+        HTTPException: 422 if published_from is after published_to.
     """
-    return TenderFilter(categories=tuple(category or ()))
+    if published_from and published_to and published_from > published_to:
+        raise HTTPException(
+            status_code=422, detail="published_from must not be after published_to"
+        )
+    return TenderFilter(
+        categories=tuple(category or ()),
+        published_from=published_from,
+        published_to=published_to,
+    )
 
 
 def create_app(
