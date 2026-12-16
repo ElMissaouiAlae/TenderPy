@@ -286,16 +286,46 @@ class WebStack(Stack):
             },
         )
 
-        s3_deployment.BucketDeployment(
+        self._upload_ui(ui_bucket, distribution)
+        return distribution
+
+    def _upload_ui(self, ui_bucket: s3.Bucket, distribution: cloudfront.Distribution) -> None:
+        """Upload the built UI: its hashed files first, then the page naming them.
+
+        Without a Cache-Control header, browsers may reuse an index.html from
+        before a deploy. It names files that deploy replaced, so the visitor
+        gets a blank page until they reload. Hence index.html is checked on
+        every visit, and earlier files are kept for pages already open.
+        """
+        ui = _built_ui()
+        files = s3_deployment.BucketDeployment(
             self,
             "UiDeployment",
-            sources=[_built_ui()],
+            sources=[ui],
             destination_bucket=ui_bucket,
+            exclude=["index.html"],
+            # Vite puts a content hash in their names, so they never change.
+            cache_control=[
+                s3_deployment.CacheControl.from_string("public, max-age=31536000, immutable")
+            ],
+            prune=False,
+            memory_limit=512,
+        )
+        index = s3_deployment.BucketDeployment(
+            self,
+            "UiIndexDeployment",
+            sources=[ui],
+            destination_bucket=ui_bucket,
+            exclude=["*"],
+            include=["index.html"],
+            # "no-cache" allows keeping it, but only after checking it is current.
+            cache_control=[s3_deployment.CacheControl.from_string("no-cache")],
+            prune=False,
             distribution=distribution,
             distribution_paths=["/*"],
             memory_limit=512,
         )
-        return distribution
+        index.node.add_dependency(files)
 
     def _viewer_request_function(
         self, construct_id: str, file_name: str
