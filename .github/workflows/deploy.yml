@@ -1,0 +1,92 @@
+# Tests every pull request. On every push to master (merging a PR is one),
+# tests, then deploys both stacks.
+# Setup and how it works: "Automatic deploys" in infra/README.md.
+name: Deploy
+
+on:
+  push:
+    branches: [master]
+    # Nothing here is part of what gets deployed.
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "evals/**"
+      - ".scratch/**"
+  # No paths-ignore: master requires the test job, and a skipped workflow would
+  # leave a docs-only pull request waiting for it forever.
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.11" # what the images run
+      - name: Install the system libraries Docling needs
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1 libglib2.0-0
+      - name: Run the tests
+        run: uv run --locked --group infra pytest tests infra/tests
+
+  deploy:
+    needs: test
+    # Never from a pull request or another branch: the AWS role trusts only
+    # master, so it would fail anyway.
+    if: github.ref == 'refs/heads/master'
+    # One deploy at a time, and never cancel one halfway through.
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write # to assume the AWS role with OIDC
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.11"
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+          mask-aws-account-id: true # this repo's logs are public
+
+      # CDK skips any image or UI build that is already published, so only what
+      # changed is built. pipelineScheduleEnabled and pipelineSettings come
+      # from cdk.json. These -c values win over the ones there.
+      - name: Deploy
+        working-directory: infra
+        env:
+          S3_BUCKET_NAME: ${{ secrets.S3_BUCKET_NAME }}
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          npx --yes aws-cdk@2 deploy TenderPyPipeline TenderPyWeb \
+            --app "uv run --locked --no-default-groups --group infra python app.py" \
+            --require-approval never \
+            -c dbUrlSecretName=tenderpy/db-url \
+            -c apiDbUrlSecretName=tenderpy/api-db-url \
+            -c s3BucketName="$S3_BUCKET_NAME" \
+            -c s3Region=us-east-1 \
+            -c alertEmail="$ALERT_EMAIL" \
+            -c cloudflareAccountId="$CLOUDFLARE_ACCOUNT_ID" \
+            -c bedrockModelId=us.anthropic.claude-haiku-4-5-20251001-v1:0

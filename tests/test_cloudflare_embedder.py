@@ -146,3 +146,19 @@ def test_no_texts_returns_no_vectors_without_a_request():
 
     assert _embedder(session).embed([]) == []
     assert session.requests == []
+
+
+def test_embeds_many_texts_in_batches_of_at_most_50_keeping_their_order():
+    texts = [f"chunk {i}" for i in range(120)]
+    # Each vector's first value is the text's index, so order is checkable.
+    session = FakeSession(
+        *(_ok([[float(i), 1.0] for i in range(start, min(start + 50, 120))]) for start in (0, 50, 100))
+    )
+
+    vectors = _embedder(session).embed(texts)
+
+    assert [len(request["json"]["text"]) for request in session.requests] == [50, 50, 20]
+    assert [text for request in session.requests for text in request["json"]["text"]] == texts
+    assert len(vectors) == 120
+    assert vectors[0] == [0.0, 1.0]
+    assert vectors[119][0] > vectors[118][0] > vectors[50][0] > 0

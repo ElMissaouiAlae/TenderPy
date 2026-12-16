@@ -1,8 +1,9 @@
 # The daily pipeline image: runs `python -m pipeline` once and exits.
 #
-# The Hugging Face models indexing needs (the embedding model and Docling's
-# PDF models) are downloaded at build time, and the container runs with
-# HF_HUB_OFFLINE=1, so it never reaches Hugging Face.
+# The Hugging Face models indexing needs (the embedding model's tokenizer and
+# Docling's PDF models) are downloaded at build time, and the container runs
+# with HF_HUB_OFFLINE=1, so it never reaches Hugging Face. Chunks are embedded
+# by Cloudflare Workers AI (ADR 0003), so no embedding weights are in the image.
 #
 # Build:  docker build -t tenderpy-pipeline .
 # Run:    docker run --env-file .env tenderpy-pipeline
@@ -30,8 +31,8 @@ ENV UV_COMPILE_BYTECODE=1 \
 WORKDIR /app
 
 # Runtime dependencies only: --no-default-groups leaves out `dev` and any
-# other dependency group, and --extra pipeline adds Docling and
-# sentence-transformers (with CPU-only torch). The project itself runs from
+# other dependency group, and --extra pipeline adds Docling (with CPU-only
+# torch). The project itself runs from
 # /app, not installed.
 COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-default-groups --extra pipeline --no-install-project
@@ -51,7 +52,7 @@ COPY downloader.py .
 RUN useradd --create-home app
 USER app
 
-# Run with the model whose weights are in the image, and never fetch models.
+# Run with the tokenizer that is in the image, and never fetch models.
 ENV EMBEDDING_MODEL=$EMBEDDING_MODEL \
     HF_HUB_OFFLINE=1
 

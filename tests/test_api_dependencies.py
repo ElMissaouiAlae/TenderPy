@@ -1,4 +1,4 @@
-"""The API must run without the pipeline extra (docling, sentence-transformers, torch).
+"""The API must run without the pipeline extra (docling, torch).
 
 The deployed API installs only the base dependencies, so importing its entry
 point must not pull in any of the pipeline's heavy packages. This runs in a
@@ -10,7 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-PIPELINE_ONLY_PACKAGES = ("docling", "sentence_transformers", "torch", "transformers")
+PIPELINE_ONLY_PACKAGES = ("docling", "torch", "transformers")
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 

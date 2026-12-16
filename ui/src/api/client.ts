@@ -31,6 +31,37 @@ export interface TenderDetail {
   // ISO 8601 with Morocco's offset, e.g. "2026-11-04T10:00:00+01:00".
   deadline: string | null;
   has_dce_archive: boolean;
+  // True when the tender's DCE files have chunks to answer queries from.
+  searchable: boolean;
+}
+
+// What identifies a tender to the answers endpoint.
+export interface TenderKey {
+  organization_acronym: string;
+  tender_id: string;
+}
+
+// Mirrors MAX_QUERY_LENGTH in api/app.py.
+export const MAX_QUERY_LENGTH = 500;
+
+// A chunk returned for the query, which the answer cites as [rank].
+export interface SearchHit {
+  rank: number;
+  similarity: number;
+  // Path of the DCE file inside the tender's archive.
+  dce_file_path: string;
+  page_numbers: number[];
+  headings: string[];
+  text: string;
+}
+
+export interface TenderAnswer {
+  // Cites search hits as [n]; "Not found in this tender's DCE files" when
+  // they don't contain the answer.
+  answer: string;
+  // Ranks of the search hits the answer cites, in order of first citation.
+  cited: number[];
+  search_hits: SearchHit[];
 }
 
 // An open tender closing within 14 days, as listed on the Insights page.
@@ -135,12 +166,26 @@ export class ApiError extends Error {
   }
 }
 
-async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, { signal });
+async function requestJson<T>(
+  path: string,
+  { method = "GET", body, signal }: { method?: string; body?: unknown; signal?: AbortSignal } = {},
+): Promise<T> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    method,
+    signal,
+    ...(body !== undefined && {
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  });
   if (!response.ok) {
-    throw new ApiError(response.status, `GET ${path} failed with ${response.status}`);
+    throw new ApiError(response.status, `${method} ${path} failed with ${response.status}`);
   }
   return (await response.json()) as T;
+}
+
+function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+  return requestJson<T>(path, { signal });
 }
 
 // With closingSoon, only open tenders closing within 14 days, nearest
@@ -206,6 +251,19 @@ export function getNewThisWeek(
 // Rejects with an ApiError of status 404 when the tender does not exist.
 export function getTender(id: string, signal?: AbortSignal): Promise<TenderDetail> {
   return getJson<TenderDetail>(`/tenders/${encodeURIComponent(id)}`, signal);
+}
+
+// Answers a query from one tender's DCE files. Rejects with an ApiError of
+// status 429 past the daily query limit, and 503 when search is unavailable.
+export function askTender(
+  { organization_acronym, tender_id }: TenderKey,
+  query: string,
+  signal?: AbortSignal,
+): Promise<TenderAnswer> {
+  const path =
+    `/tenders/${encodeURIComponent(organization_acronym)}` +
+    `/${encodeURIComponent(tender_id)}/answers`;
+  return requestJson<TenderAnswer>(path, { method: "POST", body: { query }, signal });
 }
 
 // URL of a tender's DCE archive; only link to it when has_dce_archive is

@@ -143,7 +143,8 @@ class SettableClock:
 REACHABLE = DatabaseHealth(reachable=True)
 
 # 10:00 in Casablanca on 4 November 2026 (UTC+1), as Postgres may hand it back: in UTC.
-DEADLINE = datetime(2026, 11, 4, 9, 0, tzinfo=UTC)
+# In July 2026 Morocco was on UTC+1; it moved to GMT for good on 20 September.
+DEADLINE = datetime(2026, 7, 4, 9, 0, tzinfo=UTC)
 
 
 def summary(id: int, has_dce_archive: bool = True) -> TenderSummary:
@@ -168,7 +169,7 @@ def detail(id: int, has_dce_archive: bool = True, searchable: bool = True) -> Te
         location="Casablanca",
         category="Travaux",
         procurement_type="Appel d'offres ouvert",
-        publication_date=date(2026, 10, 3),
+        publication_date=date(2026, 6, 3),
         deadline=DEADLINE,
         has_dce_archive=has_dce_archive,
         searchable=searchable,
@@ -219,7 +220,7 @@ def test_list_returns_summary_fields_only(make_client):
             "reference_number": "REF-7",
             "tender_object": "Object 7",
             "public_buyer": "Buyer 7",
-            "deadline": "2026-11-04T10:00:00+01:00",
+            "deadline": "2026-07-04T10:00:00+01:00",
             "has_dce_archive": True,
         }
     ]
@@ -285,8 +286,8 @@ def test_detail_returns_the_detail_fields_only(make_client):
         "location": "Casablanca",
         "category": "Travaux",
         "procurement_type": "Appel d'offres ouvert",
-        "publication_date": "2026-10-03",
-        "deadline": "2026-11-04T10:00:00+01:00",
+        "publication_date": "2026-06-03",
+        "deadline": "2026-07-04T10:00:00+01:00",
         "has_dce_archive": True,
         "searchable": True,
     }
@@ -381,6 +382,19 @@ def test_health_is_unavailable_with_the_reason_when_the_database_is_unreachable(
 
     assert response.status_code == 503
     assert response.json() == {"database": "unreachable", "reason": "host does not resolve"}
+
+
+def test_live_answers_while_the_database_is_unreachable(make_client):
+    # The load balancer's health check: the API process is up, whatever the
+    # database's state.
+    client = make_client(
+        database_health=DatabaseHealth(reachable=False, reason="host does not resolve")
+    )
+
+    response = client.get("/live")
+
+    assert response.status_code == 200
+    assert response.json() == {"api": "ok"}
 
 
 def test_health_never_carries_the_database_url_or_credentials(make_client):

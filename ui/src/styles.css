@@ -810,6 +810,19 @@ a {
   font-weight: 500;
 }
 
+/* The primary pill as a <button>, e.g. "Ask"; elsewhere it's a link. */
+button.button--primary {
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+button.button--primary:disabled {
+  opacity: 0.5;
+  background: var(--accent);
+  cursor: default;
+}
+
 .button--outline {
   position: relative;
   min-height: var(--outline-button-height);
@@ -913,6 +926,161 @@ a {
   margin: 0;
   color: var(--text);
   font-size: var(--text-body);
+  overflow-wrap: anywhere;
+}
+
+/* "Ask this tender": the query box, then the answer above its search hits. */
+.tender-query__form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.tender-query__label {
+  color: var(--muted);
+  font-size: var(--text-body-2);
+}
+
+.tender-query__input {
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-body);
+  resize: vertical;
+}
+
+.tender-query__input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.tender-query__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.tender-query__count {
+  color: var(--muted);
+  font-size: var(--text-small);
+}
+
+.tender-query__waiting {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.spinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--accent-soft);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.answer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.answer__text {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--text-body);
+  line-height: 1.6;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.citation {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.citation:hover {
+  text-decoration: underline;
+}
+
+.search-hits {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.search-hit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  scroll-margin-top: var(--space-5);
+}
+
+.search-hit--cited {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.search-hit:target {
+  outline: 2px solid var(--accent);
+}
+
+.search-hit__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-small);
+}
+
+.search-hit__rank {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.search-hit__file {
+  color: var(--heading);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.search-hit__pages {
+  color: var(--muted);
+}
+
+.search-hit__headings {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-small);
+}
+
+.search-hit__text {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--text-small);
+  line-height: 1.5;
+  white-space: pre-line;
   overflow-wrap: anywhere;
 }
 
@@ -1072,5 +1240,10 @@ a {
 @media (prefers-reduced-motion: reduce) {
   .sidebar {
     transition: none;
+  }
+
+  /* Still turns, slowly, so waiting stays visible. */
+  .spinner {
+    animation-duration: 2.4s;
   }
 }

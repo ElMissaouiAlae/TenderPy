@@ -59,6 +59,7 @@ class PipelineSummary:
     indexing_failures: int = 0
     abandoned_at_indexing: int = 0
     not_reached_by_time_budget: int = 0
+    not_reached_by_embedding_quota: int = 0
     crawl_run_crashed: bool = False
     indexing_crashed: bool = False
 
@@ -70,7 +71,8 @@ class PipelineSummary:
             f"abandoned_at_download={self.abandoned_at_download} "
             f"indexed={self.indexed} indexing_failures={self.indexing_failures} "
             f"abandoned_at_indexing={self.abandoned_at_indexing} "
-            f"not_reached_by_time_budget={self.not_reached_by_time_budget}"
+            f"not_reached_by_time_budget={self.not_reached_by_time_budget} "
+            f"not_reached_by_embedding_quota={self.not_reached_by_embedding_quota}"
         )
 
     @property
@@ -130,6 +132,9 @@ def run(
         summary.indexing_failures = indexing_summary.failed
         summary.abandoned_at_indexing = indexing_summary.abandoned
         summary.not_reached_by_time_budget = indexing_summary.not_reached_by_time_budget
+        summary.not_reached_by_embedding_quota = (
+            indexing_summary.not_reached_by_embedding_quota
+        )
     except Exception:
         logger.exception("Indexing crashed")
         summary.indexing_crashed = True

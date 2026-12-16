@@ -1,7 +1,7 @@
 # The dashboard API image: serves `python -m api` on port 8000.
 #
-# Base dependencies only (no `pipeline` extra), so no torch, Docling or
-# sentence-transformers: the image stays small. For the answers endpoint it
+# Base dependencies only (no `pipeline` extra), so no torch or Docling: the
+# image stays small. For the answers endpoint it
 # copies retrieval/ and the three light indexing modules it imports, never the
 # chunker or extractor (tests/test_api_dependencies.py checks no pipeline
 # package is loaded).

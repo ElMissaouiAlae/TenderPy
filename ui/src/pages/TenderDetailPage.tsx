@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router";
 
 import { ApiError, dceArchiveUrl, getTender, type TenderDetail } from "../api/client";
 import { Deadline } from "../components/Deadline";
+import { TenderQuery } from "../components/TenderQuery";
 import { formatDate } from "../dates";
 
 type State =
@@ -130,6 +131,23 @@ function TenderDetailView({ tender }: { tender: TenderDetail }) {
             </Fact>
           </dl>
         </div>
+      </section>
+      <section className="section" aria-labelledby="ask-title">
+        <h3 id="ask-title" className="section__title">
+          Ask this tender
+        </h3>
+        {tender.searchable && tender.organization_acronym && tender.tender_id ? (
+          <TenderQuery
+            tender={{
+              organization_acronym: tender.organization_acronym,
+              tender_id: tender.tender_id,
+            }}
+          />
+        ) : (
+          <div className="card">
+            <p className="message">This tender's DCE files aren't searchable yet.</p>
+          </div>
+        )}
       </section>
     </>
   );

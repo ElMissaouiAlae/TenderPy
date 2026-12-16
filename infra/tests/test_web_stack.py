@@ -16,6 +16,8 @@ CONTEXT = {
     "dbUrlSecretName": "tenderpy/db-url",
     "s3BucketName": "tenderpy-dce-archives",
     "s3Region": "us-east-1",
+    "cloudflareAccountId": "cf-account-123",
+    "bedrockModelId": "us.anthropic.claude-haiku-4-5-20251001-v1:0",
     # Don't build the UI while synthesizing in tests: no npm or Docker run.
     "aws:cdk:bundling-stacks": [],
 }
@@ -92,15 +94,26 @@ def test_api_listens_on_all_interfaces_on_port_8000(template):
     assert container["Command"] == ["--host", "0.0.0.0", "--port", "8000"]
 
 
+def _api_secrets(template: Template) -> dict[str, str]:
+    return {
+        secret["Name"]: str(secret["ValueFrom"])
+        for secret in _api_container(template)["Secrets"]
+    }
+
+
 def test_api_reads_its_database_url_from_the_api_secret_not_the_pipelines(template):
-    (secret,) = _api_container(template)["Secrets"]
-    assert secret["Name"] == "DB_URL"
-    secret_arn = str(secret["ValueFrom"])
+    secret_arn = _api_secrets(template)["DB_URL"]
     assert "tenderpy/api-db-url" in secret_arn
     assert "tenderpy/db-url" not in secret_arn.replace("tenderpy/api-db-url", "")
 
 
-def test_api_gets_the_bucket_name_and_region_and_no_database_url_in_plain_text(template):
+def test_api_reads_the_cloudflare_token_from_its_secret(template):
+    secrets = _api_secrets(template)
+    assert set(secrets) == {"DB_URL", "CLOUDFLARE_API_TOKEN"}
+    assert "tenderpy/cloudflare-api-token" in secrets["CLOUDFLARE_API_TOKEN"]
+
+
+def test_api_gets_its_settings_and_no_secret_in_plain_text(template):
     environment = {
         variable["Name"]: variable["Value"]
         for variable in _api_container(template)["Environment"]
@@ -108,6 +121,10 @@ def test_api_gets_the_bucket_name_and_region_and_no_database_url_in_plain_text(t
     assert environment == {
         "S3_BUCKET_NAME": "tenderpy-dce-archives",
         "S3_REGION": "us-east-1",
+        "CLOUDFLARE_ACCOUNT_ID": "cf-account-123",
+        "BEDROCK_MODEL_ID": "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+        # Bedrock is called in the stack's own region.
+        "AWS_BEDROCK_REGION": "us-east-1",
     }
 
 
@@ -124,20 +141,64 @@ def _task_role_actions(template: Template) -> set[str]:
     return actions
 
 
-def test_api_can_only_read_dce_archives(template):
+def test_api_can_only_read_dce_archives_and_invoke_bedrock(template):
     actions = _task_role_actions(template)
     assert actions, "the API task role should be allowed to read the bucket"
-    assert all(action.startswith(("s3:Get", "s3:List")) for action in actions), actions
+    assert all(
+        action.startswith(("s3:Get", "s3:List")) or action == "bedrock:InvokeModel"
+        for action in actions
+    ), actions
+    assert "bedrock:InvokeModel" in actions
+
+
+def _arn(value) -> str:
+    """An ARN from the template, with the partition and account filled in."""
+    if isinstance(value, str):
+        return value
+    parts = value["Fn::Join"][1]
+    names = {"AWS::Partition": "aws", "AWS::AccountId": "123456789012"}
+    return "".join(part if isinstance(part, str) else names[part["Ref"]] for part in parts)
+
+
+def _bedrock_resources(template: Template) -> set[str]:
+    resources: set[str] = set()
+    for policy in template.find_resources("AWS::IAM::Policy").values():
+        for statement in policy["Properties"]["PolicyDocument"]["Statement"]:
+            if statement["Action"] == "bedrock:InvokeModel":
+                resource = statement["Resource"]
+                resources.update(
+                    _arn(r) for r in (resource if isinstance(resource, list) else [resource])
+                )
+    return resources
+
+
+def test_api_can_invoke_only_the_configured_inference_profile_and_its_model(template):
+    # A cross-region inference profile routes to the model in several regions,
+    # so the model is allowed in any region; no other model or profile is.
+    assert _bedrock_resources(template) == {
+        "arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0",
+        "arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0",
+    }
+
+
+def test_api_can_invoke_only_the_configured_model_in_its_region(tmp_path):
+    app = _app(tmp_path, bedrockModelId="anthropic.claude-haiku-4-5-20251001-v1:0")
+    template = Template.from_stack(_stack(app))
+    assert _bedrock_resources(template) == {
+        "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0",
+    }
 
 
 def test_load_balancer_checks_the_api_is_up_even_while_the_database_is_down(template):
-    # /health answers 503 when the database is unreachable. Treating that as
-    # unhealthy would make ECS replace a working API during a database outage.
+    # /health answers 503 when the database is unreachable, and a load
+    # balancer only accepts 200-499 as healthy codes. /live answers 200
+    # whenever the API is up, so ECS never replaces a working API during a
+    # database outage.
     template.has_resource_properties(
         "AWS::ElasticLoadBalancingV2::TargetGroup",
         {
-            "HealthCheckPath": "/health",
-            "Matcher": {"HttpCode": "200,503"},
+            "HealthCheckPath": "/live",
+            "Matcher": {"HttpCode": "200"},
             "Port": 8000,
         },
     )
@@ -254,8 +315,10 @@ def test_api_behavior_is_never_cached_and_forwards_query_strings(template):
     assert behavior["ViewerProtocolPolicy"] == "redirect-to-https"
 
 
-def test_api_behavior_is_read_only(template):
-    assert sorted(_api_behavior(template)["AllowedMethods"]) == ["GET", "HEAD", "OPTIONS"]
+def test_api_behavior_passes_queries_posted_to_the_answers_endpoint(template):
+    # CloudFront only offers GET/HEAD(/OPTIONS) or every method; the API
+    # itself answers 405 to methods it has no route for.
+    assert "POST" in _api_behavior(template)["AllowedMethods"]
 
 
 def test_api_behavior_strips_the_api_prefix_before_the_load_balancer(template):
@@ -317,6 +380,13 @@ def test_api_image_context_leaves_out_secrets_and_the_pipeline(synthesized):
         assert not (image_context / "indexing" / left_out).exists(), left_out
     assert (image_context / "indexing" / "embedder.py").exists()
     assert (image_context / "retrieval" / "generator.py").exists()
+
+
+@pytest.mark.parametrize("key", ["cloudflareAccountId", "bedrockModelId"])
+def test_missing_answer_settings_are_reported(tmp_path, key):
+    app = _app(tmp_path, **{key: ""})
+    with pytest.raises(ValueError, match=key):
+        _stack(app)
 
 
 def test_missing_api_secret_name_is_reported(tmp_path):

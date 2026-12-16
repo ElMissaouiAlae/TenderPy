@@ -16,7 +16,7 @@ from botocore.exceptions import ClientError
 
 from core.models import Tender
 from indexing.chunker import DoclingChunker
-from indexing.embedder import SentenceTransformerEmbedder
+from indexing.embedder import EmbeddingQuotaExceededError
 from indexing.models import DceFile, DceFileStatus, embedded_text
 from indexing.pipeline import IndexingPipeline
 from persistence.config import Settings
@@ -66,6 +66,21 @@ class FakeEmbedder:
             seed = hashlib.sha256(text.encode()).digest()
             vectors.append([seed[i % len(seed)] / 255 for i in range(EMBEDDING_DIM)])
         return vectors
+
+
+class QuotaEmbedder(FakeEmbedder):
+    """Fake embedder whose daily allowance runs out until `renew()` is called."""
+
+    def __init__(self) -> None:
+        self.exhausted = True
+
+    def renew(self) -> None:
+        self.exhausted = False
+
+    def embed(self, texts):
+        if self.exhausted:
+            raise EmbeddingQuotaExceededError("daily free allocation of neurons used up")
+        return super().embed(texts)
 
 
 class InMemoryTenderRepository:
@@ -374,28 +389,6 @@ def test_without_a_limit_every_ready_tender_is_indexed_and_counted(work_root, ch
     assert repository.statuses[("B", "ORG")] == TenderStatus.FAILED
     assert repository.statuses[("C", "ORG")] == TenderStatus.INDEXED
     assert (summary.indexed, summary.failed) == (2, 1)
-
-
-@pytest.mark.slow
-def test_real_bge_m3_produces_1024_dim_vectors_and_is_recorded_on_chunks(work_root, chunker):
-    settings = Settings(database_url="postgresql://unused")
-    embedder = SentenceTransformerEmbedder(settings.embedding_model, settings.embedding_dim)
-    tender = Tender(tender_id="T1", organization_acronym="ORG")
-    pipeline, _, vector_store, _ = build_pipeline(
-        [(tender, TenderStatus.UPLOADED)],
-        {"T1_ORG.zip": single_pdf_archive()},
-        work_root,
-        chunker,
-        embedder=embedder,
-    )
-
-    pipeline.run(limit=1)
-
-    [dce_file] = vector_store.files[("T1", "ORG")]
-    assert dce_file.chunks
-    for chunk in dce_file.chunks:
-        assert chunk.embedding_model == "BAAI/bge-m3"
-        assert len(chunk.embedding) == 1024
 
 
 def run_single_tender(archive: bytes, work_root, chunker):
@@ -832,6 +825,41 @@ def test_once_the_time_budget_ends_no_new_tender_starts_but_the_one_in_progress_
     assert repository.history[("T2", "ORG")] == []
     assert repository.history[("T3", "ORG")] == []
     assert (summary.indexed, summary.failed, summary.not_reached_by_time_budget) == (1, 0, 2)
+
+
+def test_running_out_of_embedding_allowance_fails_the_tender_at_chunked_and_stops_the_run(
+    work_root, chunker
+):
+    keys = ("T1", "T2", "T3")
+    tenders = [
+        (Tender(tender_id=key, organization_acronym="ORG"), TenderStatus.UPLOADED)
+        for key in keys
+    ]
+    embedder = QuotaEmbedder()
+    archive = single_pdf_archive()
+    pipeline, repository, vector_store, _ = build_pipeline(
+        tenders,
+        {f"{key}_ORG.zip": archive for key in keys},
+        work_root,
+        chunker,
+        embedder=embedder,
+    )
+
+    summary = pipeline.run()
+
+    assert repository.statuses[("T1", "ORG")] == TenderStatus.FAILED
+    assert repository.last_statuses[("T1", "ORG")] == TenderStatus.CHUNKED
+    assert repository.history[("T2", "ORG")] == []
+    assert repository.history[("T3", "ORG")] == []
+    assert (summary.indexed, summary.failed, summary.not_reached_by_embedding_quota) == (0, 1, 2)
+
+    # Next day: the allowance is renewed and the next run resumes every tender.
+    embedder.renew()
+    summary = pipeline.run()
+
+    assert all(repository.statuses[(key, "ORG")] == TenderStatus.INDEXED for key in keys)
+    assert set(vector_store.files) == {(key, "ORG") for key in keys}
+    assert summary.indexed == 3
 
 
 @pytest.mark.parametrize(

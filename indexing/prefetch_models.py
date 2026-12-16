@@ -1,8 +1,9 @@
 """Download every Hugging Face model indexing needs into the local cache.
 
 The Docker image runs this at build time, so a container never has to reach
-Hugging Face. It loads the models the same way indexing does, which fetches
-exactly the files indexing will read.
+Hugging Face. Indexing embeds through Cloudflare Workers AI (ADR 0003), so
+only the embedding model's tokenizer, which sizes chunks, and Docling's PDF
+models are fetched, never the embedding model's weights.
 
 Run with: python -m indexing.prefetch_models <embedding model name>
 """
@@ -12,19 +13,16 @@ from __future__ import annotations
 import argparse
 import logging
 
-from sentence_transformers import SentenceTransformer
-
 from indexing.chunker import DoclingChunker
 
 
 def prefetch(embedding_model: str) -> None:
-    """Load the embedding model, its tokenizer and Docling's PDF models.
+    """Load the embedding model's tokenizer and Docling's PDF models.
 
     Args:
-        embedding_model: Hugging Face name of the embedding model
-            (e.g. "BAAI/bge-m3").
+        embedding_model: Hugging Face name of the embedding model whose
+            tokenizer sizes chunks (e.g. "BAAI/bge-m3").
     """
-    SentenceTransformer(embedding_model)
     DoclingChunker(tokenizer_model=embedding_model).load_pdf_models()
 
 

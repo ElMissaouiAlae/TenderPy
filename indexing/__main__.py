@@ -9,7 +9,7 @@ import argparse
 import logging
 
 from indexing.chunker import DoclingChunker
-from indexing.embedder import SentenceTransformerEmbedder
+from indexing.embedder import CloudflareEmbedder
 from indexing.pipeline import IndexingPipeline
 from indexing.vector_store import PgVectorStore
 from persistence import Database, Settings, TenderRepository
@@ -26,15 +26,14 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 
     settings = Settings.from_env()
+    account_id, api_token = settings.require_cloudflare()
     database = Database(settings)
     try:
         pipeline = IndexingPipeline(
             repository=TenderRepository(database),
             document_storage=S3DocumentStorage(settings),
             chunker=DoclingChunker(tokenizer_model=settings.embedding_model),
-            embedder=SentenceTransformerEmbedder(
-                settings.embedding_model, settings.embedding_dim
-            ),
+            embedder=CloudflareEmbedder(account_id, api_token, dimension=settings.embedding_dim),
             vector_store=PgVectorStore(database),
         )
         pipeline.run(limit=args.limit)

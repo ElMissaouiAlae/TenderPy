@@ -22,13 +22,13 @@ dependencies = [
 
 [project.optional-dependencies]
 # What the daily pipeline needs on top of the base dependencies: Docling to
-# chunk DCE archives and sentence-transformers to embed them (indexing/,
-# pipeline/, retrieval/). The API and UI never import these, so a deployed API
-# installs without them and skips several GB of torch.
+# chunk DCE archives (indexing/, pipeline/). Chunks are embedded by Cloudflare
+# Workers AI (ADR 0003), so no embedding model runs locally. The API and UI
+# never import these, so a deployed API installs without them and skips
+# several GB of torch.
 pipeline = [
     "docling>=2.0.0",
-    "sentence-transformers>=3.0.0",
-    # Pulled in by docling and sentence-transformers. Listed here only so that
+    # Pulled in by docling. Listed here only so that
     # [tool.uv.sources] can send them to PyTorch's CPU index on Linux.
     "torch>=2.14.1",
     "torchvision>=0.29.1",

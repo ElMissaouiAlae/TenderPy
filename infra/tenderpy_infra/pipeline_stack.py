@@ -20,6 +20,8 @@ from aws_cdk import aws_sns as sns
 from aws_cdk import aws_sns_subscriptions as sns_subscriptions
 from constructs import Construct
 
+from tenderpy_infra.web_stack import CLOUDFLARE_API_TOKEN_SECRET_NAME
+
 # The repo root, where the pipeline's Dockerfile is.
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -32,7 +34,7 @@ class PipelineStack(Stack):
     """The daily pipeline: image, Fargate task, schedule, logs and failure email.
 
     Reads its deployment values from CDK context (see infra/README.md):
-    dbUrlSecretName, s3BucketName, s3Region, alertEmail,
+    dbUrlSecretName, s3BucketName, s3Region, alertEmail, cloudflareAccountId,
     pipelineScheduleEnabled and, optionally, pipelineSettings.
     With pipelineScheduleEnabled false the schedule is deployed disabled and
     everything else stays, so a run can still be started on demand.
@@ -45,6 +47,7 @@ class PipelineStack(Stack):
         bucket_name = self._require_context("s3BucketName")
         bucket_region = self._require_context("s3Region")
         alert_email = self._require_context("alertEmail")
+        cloudflare_account_id = self._require_context("cloudflareAccountId")
         pipeline_settings = self._pipeline_settings()
         schedule_enabled = self._require_flag_context("pipelineScheduleEnabled")
 
@@ -81,11 +84,18 @@ class PipelineStack(Stack):
                         self, "DbUrlSecret", db_url_secret_name
                     )
                 ),
+                # Chunks are embedded by Cloudflare Workers AI (ADR 0003).
+                "CLOUDFLARE_API_TOKEN": ecs.Secret.from_secrets_manager(
+                    secretsmanager.Secret.from_secret_name_v2(
+                        self, "CloudflareApiTokenSecret", CLOUDFLARE_API_TOKEN_SECRET_NAME
+                    )
+                ),
             },
             environment={
                 **pipeline_settings,
                 "S3_BUCKET_NAME": bucket_name,
                 "S3_REGION": bucket_region,
+                "CLOUDFLARE_ACCOUNT_ID": cloudflare_account_id,
             },
             logging=ecs.LogDrivers.aws_logs(
                 stream_prefix="pipeline", log_group=log_group
