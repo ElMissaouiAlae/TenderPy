@@ -30,7 +30,13 @@ from persistence.insights import (
     ResponseWindowDimension,
     TopDimension,
 )
-from persistence.tender_lookup import Category, TenderDetail, TenderFilter, TenderLookup
+from persistence.tender_lookup import (
+    Category,
+    Location,
+    TenderDetail,
+    TenderFilter,
+    TenderLookup,
+)
 from retrieval.generator import GenerationError, Generator
 
 logger = logging.getLogger(__name__)
@@ -286,17 +292,20 @@ def insights_filter_params(
 
 def tender_filter_params(
     category: Annotated[list[Category] | None, Query()] = None,
+    location: Annotated[list[Location] | None, Query()] = None,
 ) -> TenderFilter:
     """The filter narrowing the tender list.
 
     Args:
         category: Repeatable: keep tenders in any of these categories; an
             unknown value is rejected with 422.
+        location: Repeatable: keep tenders in any of these cities, given in
+            their display spelling; an unknown value is rejected with 422.
 
     Returns:
         The filter the tender lookup applies.
     """
-    return TenderFilter(categories=tuple(category or ()))
+    return TenderFilter(categories=tuple(category or ()), locations=tuple(location or ()))
 
 
 def create_app(

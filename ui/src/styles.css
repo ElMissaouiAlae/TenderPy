@@ -550,6 +550,9 @@ a {
   /* Above the table's row links and buttons, below the phone drawer. */
   z-index: 5;
   min-width: 100%;
+  /* A long list, such as the cities, scrolls inside the panel. */
+  max-height: min(360px, 60vh);
+  overflow-y: auto;
   margin: 0;
   padding: var(--space-2);
   border: 1px solid var(--border);

@@ -40,6 +40,48 @@ class Category(StrEnum):
     FOURNITURES = "Fournitures"
 
 
+class Location(StrEnum):
+    """The cities tenders can be filtered by, in their display spelling.
+
+    The 12 region capitals, then six other large cities.
+    """
+
+    TANGER = "Tanger"
+    OUJDA = "Oujda"
+    FES = "Fès"
+    RABAT = "Rabat"
+    BENI_MELLAL = "Béni Mellal"
+    CASABLANCA = "Casablanca"
+    MARRAKECH = "Marrakech"
+    ERRACHIDIA = "Errachidia"
+    AGADIR = "Agadir"
+    GUELMIM = "Guelmim"
+    LAAYOUNE = "Laâyoune"
+    DAKHLA = "Dakhla"
+    MEKNES = "Meknès"
+    KENITRA = "Kénitra"
+    TETOUAN = "Tétouan"
+    EL_JADIDA = "El Jadida"
+    NADOR = "Nador"
+    SAFI = "Safi"
+
+
+# French accented letters and their plain forms, position by position. Both
+# cases are listed because Postgres' upper() leaves accented letters alone
+# under the C locale.
+_ACCENTED = "ÀÂÄÇÉÈÊËÎÏÔÖÙÛÜàâäçéèêëîïôöùûü"
+_PLAIN = "AAACEEEEIIOOUUUaaaceeeeiioouuu"
+
+
+def _folded(text: ColumnElement[str] | str) -> ColumnElement[str]:
+    """SQL for a text without case, surrounding spacing or accents.
+
+    Uses translate() rather than the unaccent extension, which the database
+    would have to enable.
+    """
+    return func.upper(func.translate(func.trim(text), _ACCENTED, _PLAIN))
+
+
 @dataclass(frozen=True)
 class TenderFilter:
     """Which tenders a list is narrowed to. An empty filter keeps every tender.
@@ -49,9 +91,13 @@ class TenderFilter:
     Attributes:
         categories: Keep only tenders in any of these categories; empty
             keeps every category, and tenders without one.
+        locations: Keep only tenders in any of these cities, which leaves
+            out nationwide tenders; empty keeps every location, and tenders
+            without one.
     """
 
     categories: tuple[Category, ...] = ()
+    locations: tuple[Location, ...] = ()
 
     def conditions(self) -> list[ColumnElement[bool]]:
         """SQL conditions selecting the tenders this filter keeps."""
@@ -61,6 +107,10 @@ class TenderFilter:
             # case or surrounding spacing.
             stored = func.lower(func.trim(TenderRecord.category))
             conditions.append(stored.in_([category.lower() for category in self.categories]))
+        if self.locations:
+            # The whole stored location is compared, so "Province de Fès" is not Fès.
+            stored = _folded(TenderRecord.location)
+            conditions.append(stored.in_([_folded(city.value) for city in self.locations]))
         return conditions
 
 

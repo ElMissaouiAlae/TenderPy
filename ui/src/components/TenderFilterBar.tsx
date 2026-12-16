@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 
-import { CATEGORIES, type TenderFilter } from "../api/client";
+import { CATEGORIES, LOCATIONS, type TenderFilter } from "../api/client";
 import { MultiSelect } from "./MultiSelect";
 
 // The filters above the tenders table.
@@ -18,6 +18,12 @@ export function TenderFilterBar({
         options={CATEGORIES}
         selected={filter.categories}
         onChange={(categories) => onChange({ ...filter, categories })}
+      />
+      <MultiSelect
+        name="Location"
+        options={LOCATIONS}
+        selected={filter.locations}
+        onChange={(locations) => onChange({ ...filter, locations })}
       />
       <button
         type="button"
