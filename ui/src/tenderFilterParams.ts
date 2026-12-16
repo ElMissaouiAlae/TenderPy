@@ -1,4 +1,4 @@
-import { CATEGORIES, type TenderFilter } from "./api/client";
+import { CATEGORIES, LOCATIONS, type TenderFilter } from "./api/client";
 import { isIsoDate } from "./dates";
 
 function readDate(params: URLSearchParams, name: string): string | null {
@@ -11,8 +11,10 @@ function readDate(params: URLSearchParams, name: string): string | null {
 // A From after To is kept, for the bar to point out.
 export function readTenderFilter(params: URLSearchParams): TenderFilter {
   const categories = params.getAll("category");
+  const locations = params.getAll("location");
   return {
     categories: CATEGORIES.filter((category) => categories.includes(category)),
+    locations: LOCATIONS.filter((location) => locations.includes(location)),
     publishedFrom: readDate(params, "published_from"),
     publishedTo: readDate(params, "published_to"),
     closingSoon: params.get("closing_soon") === "1",
@@ -24,6 +26,7 @@ export function readTenderFilter(params: URLSearchParams): TenderFilter {
 export function writeTenderFilter(filter: TenderFilter): URLSearchParams {
   const params = new URLSearchParams();
   for (const category of filter.categories) params.append("category", category);
+  for (const location of filter.locations) params.append("location", location);
   if (filter.publishedFrom) params.set("published_from", filter.publishedFrom);
   if (filter.publishedTo) params.set("published_to", filter.publishedTo);
   if (filter.closingSoon) params.set("closing_soon", "1");

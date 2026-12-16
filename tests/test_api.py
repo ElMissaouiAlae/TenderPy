@@ -39,6 +39,7 @@ from persistence.insights import (
 from persistence.tender_lookup import (
     EVERY_TENDER,
     Category,
+    Location,
     TenderDetail,
     TenderFilter,
     TenderSummary,
@@ -325,6 +326,57 @@ def test_list_rejects_an_unknown_category(make_client, category):
     client = make_client(tender_lookup=lookup)
 
     response = client.get("/tenders", params={"category": ["Travaux", category]})
+
+    assert response.status_code == 422
+    assert lookup.listings == []
+
+
+def test_list_passes_repeated_locations_as_one_filter(make_client):
+    lookup = InMemoryTenderLookup([], [])
+    client = make_client(tender_lookup=lookup)
+
+    response = client.get("/tenders", params={"location": ["Fès", "Rabat"]})
+
+    assert response.status_code == 200
+    assert lookup.listings == [(TenderFilter(locations=(Location.FES, Location.RABAT)), None)]
+
+
+def test_list_combines_locations_with_categories_and_closing_soon(make_client):
+    now = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
+    lookup = InMemoryTenderLookup([], [])
+    client = make_client(tender_lookup=lookup, clock=SettableClock(now))
+
+    response = client.get(
+        "/tenders", params={"location": "Béni Mellal", "category": "Travaux", "closing_soon": True}
+    )
+
+    assert response.status_code == 200
+    expected = TenderFilter(categories=(Category.TRAVAUX,), locations=(Location.BENI_MELLAL,))
+    assert lookup.listings == [(expected, now)]
+
+
+@pytest.mark.parametrize(
+    "city",
+    [
+        "Tanger", "Oujda", "Fès", "Rabat", "Béni Mellal", "Casablanca",
+        "Marrakech", "Errachidia", "Agadir", "Guelmim", "Laâyoune", "Dakhla",
+        "Meknès", "Kénitra", "Tétouan", "El Jadida", "Nador", "Safi",
+    ],
+)  # fmt: skip
+def test_list_accepts_each_city_in_its_display_spelling(make_client, city):
+    client = make_client()
+
+    response = client.get("/tenders", params={"location": city})
+
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize("location", ["Taza", "FES", "Fes", "MAROC", ""])
+def test_list_rejects_an_unknown_location(make_client, location):
+    lookup = InMemoryTenderLookup([], [])
+    client = make_client(tender_lookup=lookup)
+
+    response = client.get("/tenders", params={"location": ["Rabat", location]})
 
     assert response.status_code == 422
     assert lookup.listings == []

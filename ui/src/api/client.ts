@@ -11,10 +11,37 @@ export const MAX_LIST_LIMIT = 200;
 export const CATEGORIES = ["Travaux", "Services", "Fournitures"] as const;
 export type Category = (typeof CATEGORIES)[number];
 
+// The cities tenders can be filtered by: the 12 region capitals, then six
+// other large cities. Mirrors Location in persistence/tender_lookup.py.
+export const LOCATIONS = [
+  "Tanger",
+  "Oujda",
+  "Fès",
+  "Rabat",
+  "Béni Mellal",
+  "Casablanca",
+  "Marrakech",
+  "Errachidia",
+  "Agadir",
+  "Guelmim",
+  "Laâyoune",
+  "Dakhla",
+  "Meknès",
+  "Kénitra",
+  "Tétouan",
+  "El Jadida",
+  "Nador",
+  "Safi",
+] as const;
+export type Location = (typeof LOCATIONS)[number];
+
 // What the tender list is narrowed to. Filters combine with AND.
 export interface TenderFilter {
   // Tenders in any of these; empty for every category.
   categories: Category[];
+  // Tenders in any of these cities, which leaves out nationwide tenders;
+  // empty for every location.
+  locations: Location[];
   // ISO dates, e.g. "2026-10-03", both included; null for no bound. Either
   // one leaves out tenders without a publication date.
   publishedFrom: string | null;
@@ -207,7 +234,7 @@ function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
 
 // Newest publication first, or nearest deadline first with closingSoon.
 export function listTenders(
-  { categories, publishedFrom, publishedTo, closingSoon }: TenderFilter,
+  { categories, locations, publishedFrom, publishedTo, closingSoon }: TenderFilter,
   { limit, offset }: { limit?: number; offset?: number } = {},
   signal?: AbortSignal,
 ): Promise<TenderSummary[]> {
@@ -215,6 +242,7 @@ export function listTenders(
   if (limit !== undefined) params.set("limit", String(limit));
   if (offset !== undefined) params.set("offset", String(offset));
   for (const category of categories) params.append("category", category);
+  for (const location of locations) params.append("location", location);
   if (publishedFrom) params.set("published_from", publishedFrom);
   if (publishedTo) params.set("published_to", publishedTo);
   if (closingSoon) params.set("closing_soon", "true");

@@ -30,7 +30,13 @@ from persistence.insights import (
     ResponseWindowDimension,
     TopDimension,
 )
-from persistence.tender_lookup import Category, TenderDetail, TenderFilter, TenderLookup
+from persistence.tender_lookup import (
+    Category,
+    Location,
+    TenderDetail,
+    TenderFilter,
+    TenderLookup,
+)
 from retrieval.generator import GenerationError, Generator
 
 logger = logging.getLogger(__name__)
@@ -286,6 +292,7 @@ def insights_filter_params(
 
 def tender_filter_params(
     category: Annotated[list[Category] | None, Query()] = None,
+    location: Annotated[list[Location] | None, Query()] = None,
     published_from: Annotated[date | None, Query()] = None,
     published_to: Annotated[date | None, Query()] = None,
 ) -> TenderFilter:
@@ -294,6 +301,8 @@ def tender_filter_params(
     Args:
         category: Repeatable: keep tenders in any of these categories; an
             unknown value is rejected with 422.
+        location: Repeatable: keep tenders in any of these cities, given in
+            their display spelling; an unknown value is rejected with 422.
         published_from: Keep tenders published on this day or later.
         published_to: Keep tenders published on this day or earlier.
 
@@ -309,6 +318,7 @@ def tender_filter_params(
         )
     return TenderFilter(
         categories=tuple(category or ()),
+        locations=tuple(location or ()),
         published_from=published_from,
         published_to=published_to,
     )
