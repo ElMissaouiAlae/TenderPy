@@ -30,7 +30,13 @@ from persistence.insights import (
     ResponseWindowDimension,
     TopDimension,
 )
-from persistence.tender_lookup import TenderDetail, TenderLookup
+from persistence.tender_lookup import (
+    Category,
+    Location,
+    TenderDetail,
+    TenderFilter,
+    TenderLookup,
+)
 from retrieval.generator import GenerationError, Generator
 
 logger = logging.getLogger(__name__)
@@ -284,6 +290,40 @@ def insights_filter_params(
     return InsightsFilter(period=period, open_only=open_only)
 
 
+def tender_filter_params(
+    category: Annotated[list[Category] | None, Query()] = None,
+    location: Annotated[list[Location] | None, Query()] = None,
+    published_from: Annotated[date | None, Query()] = None,
+    published_to: Annotated[date | None, Query()] = None,
+) -> TenderFilter:
+    """The filter narrowing the tender list.
+
+    Args:
+        category: Repeatable: keep tenders in any of these categories; an
+            unknown value is rejected with 422.
+        location: Repeatable: keep tenders in any of these cities, given in
+            their display spelling; an unknown value is rejected with 422.
+        published_from: Keep tenders published on this day or later.
+        published_to: Keep tenders published on this day or earlier.
+
+    Returns:
+        The filter the tender lookup applies.
+
+    Raises:
+        HTTPException: 422 if published_from is after published_to.
+    """
+    if published_from and published_to and published_from > published_to:
+        raise HTTPException(
+            status_code=422, detail="published_from must not be after published_to"
+        )
+    return TenderFilter(
+        categories=tuple(category or ()),
+        locations=tuple(location or ()),
+        published_from=published_from,
+        published_to=published_to,
+    )
+
+
 def create_app(
     tender_lookup: TenderLookup,
     insights: Insights,
@@ -339,6 +379,7 @@ def create_app(
 
     @app.get("/tenders", response_model=list[TenderSummaryResponse])
     def list_tenders(
+        tender_filter: Annotated[TenderFilter, Depends(tender_filter_params)],
         limit: int = Query(DEFAULT_LIST_LIMIT, ge=1, le=MAX_LIST_LIMIT),
         offset: int = Query(0, ge=0),
         closing_soon: bool = Query(False),
@@ -346,12 +387,13 @@ def create_app(
         """List every discovered tender, newest publication first.
 
         With closing_soon, list only open tenders closing within 14 days,
-        nearest deadline first.
+        nearest deadline first. The filter combines with closing_soon.
         """
         summaries = tender_lookup.list_tenders(
             limit=limit,
             offset=offset,
             closing_soon_at=clock() if closing_soon else None,
+            tender_filter=tender_filter,
         )
         return [TenderSummaryResponse.model_validate(summary) for summary in summaries]
 

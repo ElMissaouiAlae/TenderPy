@@ -1,16 +1,25 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 
 import { dceArchiveUrl, listTenders, type TenderSummary } from "../api/client";
 import { DaysLeft } from "../components/DaysLeft";
 import { Deadline } from "../components/Deadline";
 import { orDash } from "../components/orDash";
+import { TenderFilterBar } from "../components/TenderFilterBar";
+import {
+  isDateRangeReversed,
+  isFiltered,
+  readTenderFilter,
+  writeTenderFilter,
+} from "../tenderFilterParams";
 
 const PAGE_SIZE = 20;
 const MAX_OBJECT_LENGTH = 120;
 
 type State =
   | { kind: "loading" }
+  // The filter can't be searched with; the filter bar says why.
+  | { kind: "invalid-filter" }
   | { kind: "error" }
   | { kind: "loaded"; tenders: TenderSummary[] };
 
@@ -30,17 +39,17 @@ function tenderTitle(tender: TenderSummary): string {
 export function TenderListPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const page = parsePage(searchParams.get("page"));
-  // `?closing_soon=1`: only open tenders closing within 14 days.
-  const closingSoon = searchParams.get("closing_soon") === "1";
+  const filter = useMemo(() => readTenderFilter(searchParams), [searchParams]);
   const [state, setState] = useState<State>({ kind: "loading" });
 
   useEffect(() => {
+    if (isDateRangeReversed(filter)) {
+      setState({ kind: "invalid-filter" });
+      return;
+    }
     const controller = new AbortController();
     setState({ kind: "loading" });
-    listTenders(
-      { limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE, closingSoon },
-      controller.signal,
-    )
+    listTenders(filter, { limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE }, controller.signal)
       .then((tenders) => setState({ kind: "loaded", tenders }))
       .catch((error: unknown) => {
         if (!controller.signal.aborted) {
@@ -49,17 +58,12 @@ export function TenderListPage() {
         }
       });
     return () => controller.abort();
-  }, [page, closingSoon]);
-
-  function goTo(target: number, onlyClosingSoon: boolean) {
-    const params: Record<string, string> = {};
-    if (onlyClosingSoon) params.closing_soon = "1";
-    if (target !== 1) params.page = String(target);
-    setSearchParams(params);
-  }
+  }, [page, filter]);
 
   function goToPage(target: number) {
-    goTo(target, closingSoon);
+    const params = writeTenderFilter(filter);
+    if (target !== 1) params.set("page", String(target));
+    setSearchParams(params);
     // The pager sits below the table, so start the new page from its top.
     window.scrollTo(0, 0);
   }
@@ -70,24 +74,15 @@ export function TenderListPage() {
   return (
     <section className="page">
       {/* The page title is the top bar's heading. */}
-      <div className="page__toolbar">
-        <p className="page__description">
-          {closingSoon
-            ? "Open tenders closing within 14 days, nearest deadline first."
-            : "Every discovered tender."}
-        </p>
-        {/* Changing the filter starts again from page 1. */}
-        <button
-          type="button"
-          className="filter-toggle"
-          aria-pressed={closingSoon}
-          onClick={() => goTo(1, !closingSoon)}
-        >
-          Closing soon
-        </button>
-      </div>
+      <TenderFilterBar
+        filter={filter}
+        onChange={(changed, options) => setSearchParams(writeTenderFilter(changed), options)}
+      />
       <div className="card card--table">
         {state.kind === "loading" && <p className="card__message message">Loading tenders…</p>}
+        {state.kind === "invalid-filter" && (
+          <p className="card__message message">Correct the publication dates to see tenders.</p>
+        )}
         {state.kind === "error" && (
           <p className="card__message message message--error">
             Could not load tenders. Check that the API is running and try again.
@@ -97,8 +92,8 @@ export function TenderListPage() {
           <p className="card__message message">
             {page !== 1
               ? "No more tenders."
-              : closingSoon
-                ? "No open tender closes within the next 14 days."
+              : isFiltered(filter)
+                ? "No tender matches the filters."
                 : "No tender has been discovered yet."}
           </p>
         )}
