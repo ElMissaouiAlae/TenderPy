@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 
 import { getClosingSoon, getCoverage, getNewThisWeek } from "../api/client";
+import tendersPage from "../assets/tenders-page.webp";
 import { Brand } from "../components/Brand";
 import { orDash } from "../components/orDash";
 import { useLoad, type Load } from "../useLoad";
@@ -69,8 +70,6 @@ function TryForFree() {
 function Hero() {
   return (
     <section className="landing-hero">
-      {/* The screenshot of the tenders page goes after the content, across
-          the full inner width. */}
       <div className="landing__inner">
         <div className="landing-hero__content">
           <h1 className="landing__title landing-hero__title">
@@ -82,6 +81,15 @@ function Hero() {
           </p>
           <TryForFree />
         </div>
+        {/* A 1280x800 capture of /tenders at 2x. Its size reserves the space
+            before it loads, so the page below doesn't jump. */}
+        <img
+          className="landing-hero__screenshot"
+          src={tendersPage}
+          width={2560}
+          height={1600}
+          alt="The TenderPy tenders page: filters for publication date, category, location and closing soon, above a table of public tenders with their reference, public buyer, deadline and a download button."
+        />
       </div>
     </section>
   );

@@ -1257,7 +1257,7 @@ button.button--primary:disabled {
   text-wrap: pretty;
 }
 
-/* Centred, so the screenshot fits full width under the text. */
+/* Centred text, with the screenshot full width under it. */
 .landing-hero {
   padding: var(--band-space) 0;
   background: var(--surface);
@@ -1276,6 +1276,16 @@ button.button--primary:disabled {
 .landing-hero__title {
   font-size: var(--text-hero);
   line-height: 1.1;
+}
+
+.landing-hero__screenshot {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: var(--space-7);
+  border: 1px solid var(--border);
+  border-radius: clamp(var(--radius-control), 2vw, var(--radius-card));
+  box-shadow: var(--shadow-card);
 }
 
 .landing__note {
