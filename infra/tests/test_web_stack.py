@@ -393,3 +393,23 @@ def test_missing_api_secret_name_is_reported(tmp_path):
     app = _app(tmp_path, apiDbUrlSecretName="")
     with pytest.raises(ValueError, match="apiDbUrlSecretName"):
         _stack(app)
+
+
+def test_browsers_never_keep_a_page_whose_files_a_deploy_replaced(template):
+    # index.html names the current hashed files. A browser must check for a new
+    # one on every visit, and the files an already open page names must stay.
+    uploads = [
+        (resource["Properties"], resource.get("DependsOn", []), logical_id)
+        for logical_id, resource in template.find_resources("Custom::CDKBucketDeployment").items()
+    ]
+    [(index, index_depends_on, _)] = [u for u in uploads if u[0].get("Include") == ["index.html"]]
+    [(files, _, files_id)] = [u for u in uploads if u[0].get("Exclude") == ["index.html"]]
+    assert len(uploads) == 2
+
+    assert index["SystemMetadata"]["cache-control"] == "no-cache"
+    assert files["SystemMetadata"]["cache-control"] == "public, max-age=31536000, immutable"
+    assert index["Prune"] is False
+    assert files["Prune"] is False
+    # The new page goes live only once the files it names are there.
+    assert files_id in index_depends_on
+    assert index["DistributionPaths"] == ["/*"]
