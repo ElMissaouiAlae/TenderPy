@@ -34,20 +34,34 @@ function searchHitId(rank: number): string {
   return `search-hit-${rank}`;
 }
 
-// The answer text with each [n] that cites a search hit linked to it.
-function AnswerText({ text, cited }: { text: string; cited: Set<number> }) {
+// Text with each [n] that cites a search hit linked to it.
+function withCitations(text: string, cited: Set<number>, key: string): ReactNode[] {
   // split with a capturing group keeps the numbers at the odd indices.
   const parts = text.split(/\[(\d+)\]/);
-  const content: ReactNode[] = parts.map((part, index) => {
+  return parts.map((part, index) => {
     if (index % 2 === 0) return part;
     const rank = Number(part);
     if (!cited.has(rank)) return `[${part}]`;
     return (
-      <a key={index} className="citation" href={`#${searchHitId(rank)}`}>
+      <a key={`${key}-${index}`} className="citation" href={`#${searchHitId(rank)}`}>
         [{rank}]
       </a>
     );
   });
+}
+
+// The answer text, with the model's **markdown bold** shown as bold and its
+// citations linked.
+function AnswerText({ text, cited }: { text: string; cited: Set<number> }) {
+  // split with a capturing group keeps the bold runs at the odd indices.
+  const parts = text.split(/\*\*(.+?)\*\*/s);
+  const content: ReactNode[] = parts.map((part, index) =>
+    index % 2 === 0 ? (
+      withCitations(part, cited, `t${index}`)
+    ) : (
+      <strong key={`b${index}`}>{withCitations(part, cited, `b${index}`)}</strong>
+    ),
+  );
   // dir="auto": Arabic answers read right to left.
   return (
     <p className="answer__text" dir="auto">
